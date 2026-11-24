@@ -325,6 +325,20 @@ def test_panels_list_the_policy_first_and_only_it_carries_the_tag():
     assert first["color"].startswith("#") and first["say"] == "Their east flank is open."
 
 
+def test_the_board_uses_the_board_names_only_when_a_context_is_given():
+    seats = {"1": _attacking(), "2": _armed(2, "Opus")}
+    assert [e["name"] for e in _panels(seats)["scoreboard"]] == ["Qwen3-8B + RL", "Opus 5.5"]
+    other = PanelContext({"2": "Opus 5.5"}, "1", CTX.tag)
+    assert [e["name"] for e in _panels(seats, ctx=other)["scoreboard"]] == ["P1", "Opus 5.5"]
+    assert [e["name"] for e in _state()["scoreboard"]] == ["P1", "P2"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's JavaScript")
+def test_the_page_board_shows_the_board_names():
+    board = _render(json.loads(json.dumps(_panel_state())))["board"][0]
+    assert "Qwen3-8B + RL" in board and "Opus 5.5" in board and "P1" not in board
+
+
 def test_no_panels_without_seats_and_none_in_the_envs_overlay_state():
     assert "panels" not in _state()
     assert "panels" not in overlay_state(_match())

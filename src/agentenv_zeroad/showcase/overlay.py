@@ -126,6 +126,10 @@ def showcase_state(
     state["replay"] = {"played_at": f"{label} ET"} if mode == "replay" and label else None
     if seats is not None:
         state["panels"] = panels_of(state, match, seats)
+        state["scoreboard"] = [
+            {**entry, "name": seats.names.get(str(entry["slot"])) or entry["name"]}
+            for entry in state.get("scoreboard") or []
+        ]
     return state
 
 
