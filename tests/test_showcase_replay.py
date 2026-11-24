@@ -158,7 +158,7 @@ def test_a_replays_panels_take_their_orders_from_the_english_lines() -> None:
     mine, petra = state["panels"]
     assert [(o["at"], o["who"], o["text"], o["status"]) for o in mine["orders"]] == [
         ("00:05", None, "Army: defend the base", "rejected"),
-        ("00:05", None, "Train 4 ranged infantry and 4 melee infantry", "accepted"),
+        ("00:05", None, "Train 4 ranged and 4 melee infantry", "accepted"),
     ]
     assert (mine["now"], mine["decision"], mine["economy"], mine["tag"]) == (None, None, None, "TRAINED · V50")
     assert (petra["name"], petra["tag"], petra["orders"]) == ("Petra-3", None, [])

@@ -74,9 +74,7 @@ def _train(args: Mapping[str, Any], names: Mapping[int, str], phase: str | None)
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
         return None
     one, many = ROLE_WORDS[args["role"]]
-    text = f"Train {count} {one if count == 1 else many}"
-    at = args.get("at")
-    return f"{text} at the {at}" if at else text
+    return f"Train {count} {one if count == 1 else many}"
 
 
 def _place(where: str, names: Mapping[int, str]) -> str | None:
@@ -161,7 +159,13 @@ def plain_call(what: str, *, names: Mapping[int, str], phase: str | None = None)
 
 
 def join_trains(lines: Sequence[str]) -> str:
-    """`Train 4 ranged infantry` and `Train 4 melee infantry` as one line; three or more read `A, B and C`."""
+    """The trains of one decision as one line; three or more read `A, B and C`. When every part is infantry, the word
+    comes once at the end: `Train 10 melee and 10 ranged infantry`."""
     parts = [line.removeprefix("Train ") for line in lines]
+    if len(parts) > 1 and all(p.endswith(" infantry") for p in parts):
+        parts = [p.removesuffix(" infantry") for p in parts]
+        suffix = " infantry"
+    else:
+        suffix = ""
     joined = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-    return f"Train {joined}"
+    return f"Train {joined}{suffix}"

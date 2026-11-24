@@ -37,10 +37,8 @@ def test_train_names_the_role_in_singular_or_plural(role, count, text):
     assert plain("train", {"role": role, "count": count}) == text
 
 
-def test_train_at_a_building():
-    assert plain("train", {"role": "infantry_ranged", "count": 4, "at": "barracks"}) == (
-        "Train 4 ranged infantry at the barracks"
-    )
+def test_train_leaves_the_building_out():
+    assert plain("train", {"role": "infantry_melee", "count": 10, "at": "civil_centre"}) == "Train 10 melee infantry"
 
 
 @pytest.mark.parametrize(
@@ -123,11 +121,15 @@ def test_what_does_not_fit_is_the_raw_text_the_caller_passed_never_an_error(kind
 
 def test_trains_of_one_decision_read_as_one_line():
     assert join_trains(["Train 4 ranged infantry"]) == "Train 4 ranged infantry"
-    assert join_trains(["Train 4 ranged infantry", "Train 4 melee infantry"]) == (
-        "Train 4 ranged infantry and 4 melee infantry"
+    assert (
+        join_trains(["Train 10 melee infantry", "Train 10 ranged infantry"]) == "Train 10 melee and 10 ranged infantry"
     )
+    assert join_trains(["Train 4 ranged infantry", "Train 2 cavalry"]) == "Train 4 ranged infantry and 2 cavalry"
     assert join_trains(["Train 4 ranged infantry", "Train 4 melee infantry", "Train 2 siege engines"]) == (
         "Train 4 ranged infantry, 4 melee infantry and 2 siege engines"
+    )
+    assert join_trains(["Train 1 melee infantry", "Train 2 ranged infantry", "Train 3 cavalry"]) == (
+        "Train 1 melee infantry, 2 ranged infantry and 3 cavalry"
     )
 
 
@@ -143,7 +145,7 @@ def test_target_names():
     ("order", "text"),
     [
         (SetEconomy(food=60, wood=40, stone=0, metal=0, villagers=50), "Workers: 60% food · 40% wood · 50 villagers"),
-        (Train(role="infantry_ranged", count=4, at="barracks"), "Train 4 ranged infantry at the barracks"),
+        (Train(role="infantry_ranged", count=4, at="barracks"), "Train 4 ranged infantry"),
         (Build(structure="house", where="toward_player_2"), "Build a house toward Opus 5.5"),
         (Research(tech="gather_lumbering_ironaxes"), "Research lumbering ironaxes"),
         (AdvancePhase(), "Advance to the next phase"),

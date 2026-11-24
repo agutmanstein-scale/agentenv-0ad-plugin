@@ -65,6 +65,8 @@ RUNNER_FAILED = "the runner failed"
 RELAY_STATUS_URL = "http://127.0.0.1:9997/v3/paths/get/zeroad"
 RELAY_RESTART_TRIES = 10  # after a restart, the relay gets this many seconds to show the stream
 POLICY_DISPLAY = "Qwen3-8B + RL"
+POLICY_ADAPTER = "v50"  # Run 1's adapter the box serves (live/box/showcase-bootstrap.sh), not the local vLLM version
+POLICY_TAG = f"TRAINED · {POLICY_ADAPTER.upper()}"
 SEAT_DISPLAY = {"opus": "Opus 5.5", "astra": "GPT-6 Astra"}  # a teacher's name on the board; others keep theirs
 HOW_TEXT = {"conquest": "conquest", "net_worth": f"ahead on net worth at {TIME_CAP_MINUTES}:00"}
 NON_RUN_CONFIGS = frozenset({"sequence.toml", "sft-panels.toml"})  # settings and a template, not run configs
@@ -491,7 +493,7 @@ class _Runner:
         self.live.panel = PanelContext(
             names={str(n): self.live.names.get(str(n), name) for n in range(1, len(spec.seats) + 1)},
             policy_slot=slot,
-            tag=f"TRAINED · V{self.cfg.adapter_version}",
+            tag=POLICY_TAG,
             every_ms={
                 str(n): int(seat.interval_s * 1000) for n, seat in enumerate(spec.seats, 1) if seat.kind == "llm"
             },

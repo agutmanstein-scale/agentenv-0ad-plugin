@@ -29,7 +29,7 @@ from agentenv_zeroad.showcase.__main__ import (
     unwritable,
 )
 from agentenv_zeroad.showcase.results import GameRow, Session
-from agentenv_zeroad.showcase.session import SessionDeps, SessionOptions, run_session
+from agentenv_zeroad.showcase.session import POLICY_ADAPTER, POLICY_TAG, SessionDeps, SessionOptions, run_session
 from agentenv_zeroad.showcase.specs import ShowcaseConfig
 from agentenv_zeroad.train.panels import position
 from agentenv_zeroad.train.spec import SeatSpec
@@ -1017,10 +1017,16 @@ def test_claim_builds_the_panel_context_of_the_game(world: World, opponent: str,
     assert spec.seats[int(ctx.policy_slot) - 1].trainable
     other = "2" if ctx.policy_slot == "1" else "1"
     assert ctx.names == {ctx.policy_slot: "Qwen3-8B + RL", other: name}
-    assert ctx.tag == f"TRAINED · V{CFG.adapter_version}"
+    assert ctx.tag == POLICY_TAG == "TRAINED · V50"
     assert set(ctx.every_ms) == ({"1", "2"} if llm_slots == 2 else {ctx.policy_slot})
     assert all(isinstance(ms, int) and ms > 0 for ms in ctx.every_ms.values())
     assert runner._state()["phase"] == "starting" and "panels" not in runner._state()  # between games: no panels
+
+
+def test_the_tag_names_the_adapter_the_bootstrap_downloads() -> None:
+    lines = (ROOT / "live" / "box" / "showcase-bootstrap.sh").read_text().splitlines()
+    (pin,) = [line for line in lines if line.startswith("RUN1_ADAPTER=")]
+    assert pin.endswith(f"/adapters/{POLICY_ADAPTER}")
 
 
 def test_the_live_overlay_carries_panels_during_a_game_and_none_at_the_intermission(
@@ -1033,4 +1039,4 @@ def test_the_live_overlay_carries_panels_during_a_game_and_none_at_the_intermiss
     panels = shots[-1]["panels"]
     assert [p["policy"] for p in panels] == [True, False]
     assert [p["name"] for p in panels] == ["Qwen3-8B + RL", "Opus 5.5"]
-    assert panels[0]["tag"] == f"TRAINED · V{CFG.adapter_version}" and panels[1]["tag"] is None
+    assert panels[0]["tag"] == POLICY_TAG and panels[1]["tag"] is None

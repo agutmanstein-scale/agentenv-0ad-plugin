@@ -427,7 +427,7 @@ def test_orders_are_in_english_newest_first_with_trains_merged_and_the_quote_lef
         ("05:45", None, "Build a house at the base", "rejected"),
         ("05:40", "autopilot (Luna held)", "ordered the advance", "accepted"),
         ("05:31", None, "Army: attack Opus 5.5", "accepted"),
-        ("05:06", None, "Train 4 ranged infantry and 4 melee infantry", "accepted"),
+        ("05:06", None, "Train 4 ranged and 4 melee infantry", "accepted"),
     ]
     assert _lines(opus) == _lines(mine)[:2]  # two lines for a seat that is not the policy
 
@@ -472,7 +472,7 @@ def test_the_page_draws_the_panels_instead_of_the_envs_seat_cards():
     assert "next decision in 18 s" in html and "width:28.0%" in html
     assert "deciding · orders land in 3 s" in html and 'class="dec deciding"' in html
     assert "Defending its base" in html and "workers 60% food · 40% wood" in html  # the compact opponent line
-    assert "05:06 Train 4 ranged infantry and 4 melee infantry" in html
+    assert "05:06 Train 4 ranged and 4 melee infantry" in html
     assert "✗ Build a house at the base" in html and 'class="rejected"' in html
     assert "autopilot (Luna held): ordered the advance" in html
     assert "“Their east flank is open.”" in html and "pop <b>" in html
