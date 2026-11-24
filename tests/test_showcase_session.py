@@ -1006,3 +1006,31 @@ def test_the_intermission_card_words_how_a_game_was_won_never_the_raw_rule() -> 
 
     assert card("conquest")["last"]["how"] == "conquest"
     assert card("net_worth")["last"]["how"] == "ahead on net worth at 30:00"
+
+
+@pytest.mark.parametrize(("opponent", "name", "llm_slots"), [("opus", "Opus 5.5", 2), ("petra-3", "Petra-3", 1)])
+def test_claim_builds_the_panel_context_of_the_game(world: World, opponent: str, name: str, llm_slots: int) -> None:
+    runner = session_mod._Runner(world.opts(), CFG, world.deps(), None)
+    spec, pending = runner._claim(CFG.first_index, opponent)
+    ctx = runner.live.panel
+    assert ctx is not None and ctx.policy_slot == pending.policy_slot
+    assert spec.seats[int(ctx.policy_slot) - 1].trainable
+    other = "2" if ctx.policy_slot == "1" else "1"
+    assert ctx.names == {ctx.policy_slot: "Qwen3-8B + RL", other: name}
+    assert ctx.tag == f"TRAINED · V{CFG.adapter_version}"
+    assert set(ctx.every_ms) == ({"1", "2"} if llm_slots == 2 else {ctx.policy_slot})
+    assert all(isinstance(ms, int) and ms > 0 for ms in ctx.every_ms.values())
+    assert runner._state()["phase"] == "starting" and "panels" not in runner._state()  # between games: no panels
+
+
+def test_the_live_overlay_carries_panels_during_a_game_and_none_at_the_intermission(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(session_mod, "OverlayServer", FakeOverlay)
+    shots: list[dict[str, Any]] = []
+    world.on_call = lambda: shots.append(FakeOverlay.last.state())
+    asyncio.run(run_session(world.opts(rotation=("opus",), max_games=1), CFG, world.deps(), FakeBroadcast()))  # type: ignore[arg-type]
+    panels = shots[-1]["panels"]
+    assert [p["policy"] for p in panels] == [True, False]
+    assert [p["name"] for p in panels] == ["Qwen3-8B + RL", "Opus 5.5"]
+    assert panels[0]["tag"] == f"TRAINED · V{CFG.adapter_version}" and panels[1]["tag"] is None

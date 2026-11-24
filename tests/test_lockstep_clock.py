@@ -379,3 +379,19 @@ def test_pace_too_slow_for_the_brain_timeout_is_refused():
 def test_pace_must_be_positive(pace_s):
     with pytest.raises(ValueError, match="pace_s"):
         LockstepClock(FakeEngine(), observe=None, act=None, done=lambda: False, pace_s=pace_s)
+
+
+async def test_in_flight_names_the_slot_with_its_frozen_and_due_ms_until_the_decision_settles():
+    fake, clock, _ = make()
+    gate = asyncio.Event()
+    clock.add_brain(Seat("1", fake, at=(0,), gate=gate))
+    clock.add_brain(Seat("2", fake, at=(1000,), gate=gate))
+    assert clock.in_flight() == {}
+    task = asyncio.create_task(clock.run(max_steps=200))
+    for _ in range(20):
+        await asyncio.sleep(0.01)
+    assert clock.in_flight() == {"1": (0, 5000), "2": (1000, 6000)}
+    gate.set()
+    await task
+    assert clock.in_flight() == {}
+    assert [d["slot"] for d in clock.decisions] == ["1", "2"]

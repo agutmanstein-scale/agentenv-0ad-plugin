@@ -296,6 +296,10 @@ class LockstepClock(GameClock):
     def add_brain(self, brain: SeatBrain) -> None:
         self._brains.append(brain)
 
+    def in_flight(self) -> dict[str, tuple[int, int]]:
+        """Slot -> (frozen_ms, due_ms) of each decision in flight, for the overlay."""
+        return {p.brain.slot: (p.frozen_ms, p.due_ms) for p in list(self._inflight)}
+
     def metrics(self) -> dict[str, Any]:
         return {
             **super().metrics(),

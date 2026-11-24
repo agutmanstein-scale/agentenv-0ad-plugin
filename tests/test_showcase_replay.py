@@ -19,7 +19,7 @@ from agentenv_zeroad.engine import pyrogenesis_args
 from agentenv_zeroad.live import DIRECTOR_MOD
 from agentenv_zeroad.showcase import replay as replay_mod
 from agentenv_zeroad.showcase import session as session_mod
-from agentenv_zeroad.showcase.overlay import showcase_state
+from agentenv_zeroad.showcase.overlay import PanelContext, showcase_state
 from agentenv_zeroad.showcase.replay import (
     ReplayTimeline,
     WallReplayClock,
@@ -108,6 +108,60 @@ def test_recent_orders_never_from_the_future() -> None:
         for o in timeline.state_at(ms)["seats"][0]["recent"]:
             minutes, seconds = o["at"].split(":")
             assert int(minutes) * 60 + int(seconds) <= ms // 1000
+
+
+def test_a_replay_order_line_reads_in_english() -> None:
+    results = _results()
+    mine = [
+        {"tool": "army", "arguments": {"action": "attack", "target": "player_2"}, "status": "accepted"},
+        {"tool": "train", "arguments": {"role": "infantry_ranged", "count": 4}, "status": "accepted"},
+        {"tool": "train", "arguments": {"role": "infantry_melee", "count": 4}, "status": "accepted"},
+    ]
+    theirs = [{"tool": "army", "arguments": {"action": "attack", "target": "player_1"}, "status": "accepted"}]
+    results["seats"]["1"]["turns"] = [{"began_ms": 0, "orders": mine}]
+    results["seats"]["2"]["turns"] = [{"began_ms": 0, "orders": theirs}]
+    seats = ReplayTimeline(results).state_at(5_000)["seats"]
+    assert [o["line"] for o in seats[0]["recent"]] == [
+        "Train 4 melee infantry",
+        "Train 4 ranged infantry",
+        "Army: attack Petra",  # a seat's name in the results, when the runner gave no board names
+    ]
+    named = ReplayTimeline(results, {"1": "Qwen3-8B + RL", "2": "Petra-3"}, "1").state_at(5_000)["seats"]
+    assert named[0]["recent"][-1]["line"] == "Army: attack Petra-3"
+    assert named[1]["recent"][0]["line"] == "Army: attack Qwen"
+
+
+def test_a_replays_panels_take_their_orders_from_the_english_lines() -> None:
+    results = _results()
+    orders = [
+        {"tool": "train", "arguments": {"role": "infantry_ranged", "count": 4}, "status": "accepted"},
+        {"tool": "train", "arguments": {"role": "infantry_melee", "count": 4}, "status": "accepted"},
+        {"tool": "say", "arguments": {"text": "hi"}, "status": "accepted"},
+        {"tool": "army", "arguments": {"action": "defend"}, "status": "rejected"},
+    ]
+    results["seats"]["1"]["turns"] = [{"began_ms": 0, "orders": orders}]
+    ctx = PanelContext({"1": "Qwen3-8B + RL", "2": "Petra-3"}, "1", "TRAINED · V50")
+    state = showcase_state(
+        Session(Path("unused.json")),
+        None,
+        phase="playing",
+        opponent="Petra-3",
+        game_no=1,
+        round_no=1,
+        hold=None,
+        mode="replay",
+        played_at="14:05",
+        intermission=None,
+        base=ReplayTimeline(results, ctx.names, ctx.policy_slot).state_at(5_000),
+        seats=ctx,
+    )
+    mine, petra = state["panels"]
+    assert [(o["at"], o["who"], o["text"], o["status"]) for o in mine["orders"]] == [
+        ("00:05", None, "Army: defend the base", "rejected"),
+        ("00:05", None, "Train 4 ranged infantry and 4 melee infantry", "accepted"),
+    ]
+    assert (mine["now"], mine["decision"], mine["economy"], mine["tag"]) == (None, None, None, "TRAINED · V50")
+    assert (petra["name"], petra["tag"], petra["orders"]) == ("Petra-3", None, [])
 
 
 def test_a_timeline_of_a_game_with_no_results_to_read_is_empty_not_an_error() -> None:

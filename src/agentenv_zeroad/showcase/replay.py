@@ -19,7 +19,6 @@ The pieces, none of which the live session path uses:
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import shutil
 import subprocess
@@ -40,6 +39,7 @@ from agentenv_zeroad.engine import (
     stop_process,
 )
 from agentenv_zeroad.live import CIV_NAMES, ENGINE_LOG, GAME, RECENT_ORDERS, _model_label, color_hex, engine_args
+from agentenv_zeroad.showcase.plain import POLICY_TARGET_NAME, plain_order, raw_text
 from agentenv_zeroad.state import clock_text
 
 HEADLESS_READY_TIMEOUT_S = 180.0
@@ -167,8 +167,16 @@ class ReplayTimeline:
     `timeline` row (every 10 s) at or before the time, its recent orders from its logged `turns` once they landed, and
     its outcome only once the game's own end is reached. There is no hold and no thinking timer in a replay."""
 
-    def __init__(self, results: Mapping[str, Any]) -> None:
+    def __init__(
+        self, results: Mapping[str, Any], names: Mapping[str, str] | None = None, policy_slot: str | None = None
+    ) -> None:
         self._seats: Mapping[str, Mapping[str, Any]] = results.get("seats") or {}
+        self._players = {
+            int(seat.get("player", 0)): POLICY_TARGET_NAME
+            if slot == policy_slot
+            else (names or {}).get(slot) or str(seat.get("name") or "")
+            for slot, seat in self._seats.items()
+        }
         self._rows: list[Mapping[str, Any]] = sorted(results.get("timeline") or [], key=lambda r: r["t_ms"])
         self.end_ms = int(float(results.get("game_time_s") or 0) * 1000)
         self.cap_ms = int(float(results.get("time_cap_s") or 0) * 1000)
@@ -236,7 +244,7 @@ class ReplayTimeline:
             "phase": row.get("phase"),
             "posture": None,
             "economy": None,
-            "recent": [_order_line(at, o) for at, o in landed[-RECENT_ORDERS:]][::-1],
+            "recent": [_order_line(at, o, self._players) for at, o in landed[-RECENT_ORDERS:]][::-1],
             "say": None,
             "thinking_s": None,
             "last_call_s": None,
@@ -244,7 +252,8 @@ class ReplayTimeline:
         }
 
 
-def _order_line(at: int, order: Mapping[str, Any]) -> dict[str, Any]:
-    args = json.dumps(order.get("arguments") or {}, separators=(",", ":"))
-    line = f"{order.get('tool')}({args})"
+def _order_line(at: int, order: Mapping[str, Any], names: Mapping[int, str]) -> dict[str, Any]:
+    args = order.get("arguments") or {}
+    tool = str(order.get("tool"))
+    line = plain_order(tool, args, names=names, raw=raw_text(tool, args))
     return {"at": clock_text(at), "who": "strategist", "by": "strategist", "line": line, "status": order.get("status")}

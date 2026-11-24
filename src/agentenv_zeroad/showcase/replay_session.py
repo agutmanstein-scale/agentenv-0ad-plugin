@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from agentenv_zeroad.live import Broadcast
-from agentenv_zeroad.showcase.overlay import showcase_state
+from agentenv_zeroad.showcase.overlay import PanelContext, showcase_state
 from agentenv_zeroad.showcase.replay import (
     EARLY_EXIT_SLACK_MS,
     FIRST_FRAME_TIMEOUT_S,
@@ -61,6 +61,7 @@ class _OnScreen:
 
     timeline: ReplayTimeline
     clock: ReplayClock
+    panel: PanelContext | None = None
 
 
 @dataclass
@@ -83,6 +84,7 @@ class _Played:
     row: GameRow
     results: dict[str, Any]
     commands: Path | None
+    panel: PanelContext | None = None
 
 
 class _Shown(Session):
@@ -142,6 +144,7 @@ class _ReplayRunner(_Runner):
             intermission=screen.intermission,
             dropped=sorted(self.shown.dropped()),
             base=on_screen.timeline.state_at(on_screen.clock.game_ms()) if on_screen is not None else None,
+            seats=on_screen.panel if on_screen is not None else None,
         )
 
     # ---- the pipeline ----------------------------------------------------------------------------------------------
@@ -194,7 +197,7 @@ class _ReplayRunner(_Runner):
             booked = True
         finally:
             await self._release(spec, booked)
-        return _Played(row, results, self._commands(spec))
+        return _Played(row, results, self._commands(spec), self.live.panel)
 
     def _commands(self, spec: GameSpec) -> Path | None:
         commands = self.opts.out / "games" / spec.game_id / "commands.txt"
@@ -249,8 +252,10 @@ class _ReplayRunner(_Runner):
         process: ReplayHandle | None = None
         try:
             clock = self.deps.replay_clock() if self.deps.replay_clock is not None else WallReplayClock(self.deps.now)
-            timeline = ReplayTimeline(played.results)
-            screen.replay = _OnScreen(timeline, clock)
+            panel = played.panel
+            names, policy = (panel.names, panel.policy_slot) if panel else (None, None)
+            timeline = ReplayTimeline(played.results, names, policy)
+            screen.replay = _OnScreen(timeline, clock, panel)
             process = await self._until_stop(self.deps.start_replay(played.commands))
             # The engine loads its map while the broadcast starts (a first game's window, Chrome and ffmpeg take
             # seconds), so the watch for its first frame runs meanwhile and the clock counts from when it was seen.

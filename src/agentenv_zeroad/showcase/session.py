@@ -37,7 +37,7 @@ import httpx
 from agentenv_zeroad.engine import RunningEngine
 from agentenv_zeroad.live import Broadcast
 from agentenv_zeroad.llm import StrategistModel
-from agentenv_zeroad.showcase.overlay import OverlayServer, hold_of, showcase_state
+from agentenv_zeroad.showcase.overlay import OverlayServer, PanelContext, hold_of, showcase_state
 from agentenv_zeroad.showcase.replay import ReplayClock, ReplayHandle
 from agentenv_zeroad.showcase.results import FAILURES_IN_A_ROW, TIME_CAP_MINUTES, GameRow, Session, classify
 from agentenv_zeroad.showcase.specs import ShowcaseConfig, next_starts, used_seeds
@@ -148,6 +148,7 @@ class _Live:
     game_no: int = 1
     round_no: int = 1
     names: dict[str, str] = field(default_factory=dict)  # slot -> the seat's name on the board, for the hold line
+    panel: PanelContext | None = None
     watch: asyncio.Task[None] | None = field(default=None, repr=False)
 
 
@@ -282,6 +283,7 @@ class _Runner:
             played_at=None,
             intermission=live.intermission,
             dropped=sorted(self.session.dropped()),
+            seats=live.panel if live.match is not None else None,
         )
 
     def _end(self, code: str, why: str) -> None:
@@ -486,6 +488,14 @@ class _Runner:
             for n, seat in enumerate(spec.seats, 1)
             if seat.kind == "llm"
         }
+        self.live.panel = PanelContext(
+            names={str(n): self.live.names.get(str(n), name) for n in range(1, len(spec.seats) + 1)},
+            policy_slot=slot,
+            tag=f"TRAINED · V{self.cfg.adapter_version}",
+            every_ms={
+                str(n): int(seat.interval_s * 1000) for n, seat in enumerate(spec.seats, 1) if seat.kind == "llm"
+            },
+        )
         pending = GameRow(
             index=self.session.next_index(),
             game_id=spec.game_id,
