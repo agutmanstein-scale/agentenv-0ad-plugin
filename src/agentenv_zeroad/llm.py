@@ -60,6 +60,9 @@ class Reply:
     prompt_token_ids: list[int] | None = None
     token_ids: list[int] | None = None
     logprobs: list[float] | None = None
+    complete: bool | None = None
+    completion_status: str | None = None
+    incomplete_details: dict[str, Any] | None = None
 
 
 def route(model: str) -> str:
@@ -201,6 +204,13 @@ class StrategistModel:
             prompt_token_ids=data.get("prompt_token_ids") or choice.get("prompt_token_ids"),
             token_ids=choice.get("token_ids"),
             logprobs=logprobs,
+            complete=(data.get("status") == "completed" and not data.get("incomplete_details"))
+            if self.route == "responses" and data.get("status")
+            else (choice.get("finish_reason") in ("stop", "tool_calls", "function_call"))
+            if choice.get("finish_reason")
+            else None,
+            completion_status=data.get("status") if self.route == "responses" else choice.get("finish_reason"),
+            incomplete_details=data.get("incomplete_details"),
         )
 
     def sampler_stats(self) -> dict[str, int]:

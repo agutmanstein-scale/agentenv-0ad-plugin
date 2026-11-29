@@ -79,6 +79,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from agentenv_zeroad.train import results as rs
+from agentenv_zeroad.train.groups import GROUP_METADATA
 
 if TYPE_CHECKING:
     import numpy as np
@@ -139,6 +140,7 @@ class CreditConfig:
     baseline: str = "ema"  # "ema": A = R - the running mean; "start_loo": R - the mean of the start's other games
     group_size: int = 1  # start_loo: the games dealt per start (games.seed_group)
     group_timeout_games: int = 32  # start_loo: credited games after which an incomplete group is flushed
+    strict_groups: bool = False  # complete manifests only; incomplete timeout groups give no training rows
 
     def __post_init__(self) -> None:
         if self.baseline not in BASELINES:
@@ -147,6 +149,8 @@ class CreditConfig:
             raise ValueError(f"credit cap_weight must be above 0 and at most 1, not {self.cap_weight!r}")
         if self.group_size < 1 or self.group_timeout_games < 1:
             raise ValueError("credit group_size and group_timeout_games are at least 1")
+        if self.strict_groups and self.baseline != "start_loo":
+            raise ValueError("strict credit groups require the start_loo baseline")
 
 
 class Credit:
@@ -233,17 +237,27 @@ class Credit:
     ) -> list[dict[str, Any]]:
         """Keep the game's reward and picked decisions with its start's others; emit the groups that are now due."""
         group = group_of(results)
+        game = _game_id(results)
+        if self.cfg.strict_groups and any(u["game"] == game for u in self.held.get(group, {}).get("games", [])):
+            self.counts["strict_duplicate_games"] += 1
+            return []
         decisions = [
             {"slot": slot, "stratum": self._stratum(results, slot, turn), "row": self._row(results, slot, turn, 0.0)}
             for slot in rewards
             for turn in self._chosen_turns(results, slot)
         ]
         unit = {
-            "game": _game_id(results),
+            "game": game,
             "rewards": {s: r for s, (r, _) in rewards.items()},
             "ema": {s: self.baselines.get(self._key(results, s), [0.0, 0])[0] for s in rewards},
             "decisions": decisions,
         }
+        if self.cfg.strict_groups:
+            versions = {d["row"]["version"] for d in decisions}
+            versions.update(v for slot in rewards if (v := rs.policy_version(results, slot)) is not None)
+            if not versions:
+                raise CreditError(f"game {game}: no policy version for strict membership")
+            unit["versions"] = sorted(versions)
         for slot, (reward, _) in rewards.items():
             self._learn(results, slot, reward)
         self.counts["games"] += 1
@@ -264,6 +278,15 @@ class Credit:
         self.counts["loo_groups"] += 1
         if timed_out:
             self.counts["loo_timeout_groups"] += 1
+        if self.cfg.strict_groups and (timed_out or len(units) != self.cfg.group_size):
+            self._drop_group(units, "strict_incomplete_groups")
+            return []
+        if self.cfg.strict_groups and any(not u.get("versions") for u in units):
+            self._drop_group(units, "strict_malformed_groups")
+            return []
+        if self.cfg.strict_groups and not any(u["decisions"] for u in units):
+            self._drop_group(units, "strict_unusable_groups")
+            return []
         advantage: dict[str, float] = {}
         for unit in units:
             others = [r for u in units if u is not unit for r in u["rewards"].values()]
@@ -280,9 +303,25 @@ class Credit:
             for d in u["decisions"]
         ]
         out = self._normalised(items)
+        if self.cfg.strict_groups:
+            metadata = {
+                "member_ids": [u["game"] for u in units], "member_count": len(units),
+                "member_rows": {u["game"]: len(u["decisions"]) for u in units},
+                "member_versions": {u["game"]: u["versions"] for u in units},
+                "versions": sorted({v for u in units for v in u["versions"]}), "row_count": len(out),
+            }
+            for row, item in zip(out, items, strict=True):
+                row["group_member"] = item[0].rsplit(":", 1)[0]
+                row[GROUP_METADATA] = metadata
+            self.counts["strict_complete_groups"] += 1
         self.counts["rows"] += len(out)
         self._tick(items)
         return out
+
+    def _drop_group(self, units: list[dict[str, Any]], reason: str) -> None:
+        self.counts[reason] += 1
+        self.counts["strict_dropped_games"] += len(units)
+        self.counts["strict_dropped_rows"] += sum(len(unit["decisions"]) for unit in units)
 
     def _skip(self, reason: str) -> list[dict[str, Any]]:
         self.counts[f"skipped:{reason}"] += 1

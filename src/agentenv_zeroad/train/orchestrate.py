@@ -104,9 +104,12 @@ from agentenv_zeroad.train.calibration import LITELLM_URL_ENV, panel_specs
 from agentenv_zeroad.train.config import PanelConfig, RunConfig, check_run, load_config
 from agentenv_zeroad.train.control import Action, ControlWriter, TripWatch
 from agentenv_zeroad.train.distill import DEFAULT_WEIGHTS, LOSING_OPPONENTS, BriefSupply, briefs_of
+from agentenv_zeroad.train.execution import execution_health, health_shares
 from agentenv_zeroad.train.game import ModelFactory, build_model
+from agentenv_zeroad.train.groups import write_credit_groups
 from agentenv_zeroad.train.loopstats import LoopMonitor
 from agentenv_zeroad.train.mix import GameFactory, repin
+from agentenv_zeroad.train.promotion import validate_game
 from agentenv_zeroad.train.runner import GameOutcome
 from agentenv_zeroad.train.serving import Adapters, Fleet, Instance
 from agentenv_zeroad.train.spec import GameSpec, load_specs
@@ -242,6 +245,7 @@ class PanelRun:
     games: int
     finished: int = 0
     voided: int = 0
+    versions: tuple[int, ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         return {k: v for k, v in asdict(self).items() if k != "config"}
@@ -293,6 +297,7 @@ class Orchestrator:
         self.panel_queue: deque[Pending] = deque()
         self.panels: dict[str, PanelRun] = {}
         self.hourly: dict[int, int] = {}
+        self.execution: dict[str, dict[str, int]] = {}
         self.counts: Counter[str] = Counter()
         self.alarms: dict[str, str] = {}
         self.stop_reason: str | None = None
@@ -315,6 +320,8 @@ class Orchestrator:
         if cfg.transport.enabled:
             self.xport = build_side(self, store or open_store(cfg.transport.uri))
         self._restore()
+        if (self.odir / "execution.json").is_file():
+            self.execution = json.loads((self.odir / "execution.json").read_text())
 
     # ---- the loop ------------------------------------------------------------------------------------------------
     async def run(self) -> str:
@@ -501,13 +508,27 @@ class Orchestrator:
             if name in configs:
                 self.panels[name] = PanelRun(configs[name], **saved)
                 if saved["remaining"] > 0:
-                    self.adapters.pin(saved["version"])
+                    for version in saved.get("versions") or (saved["version"],):
+                        self.adapters.pin(version)
         self.panel_queue = deque(Pending.from_json(x) for x in state.get("panel_queue", []))
         self.requeue = deque(Pending.from_json(x) for x in state.get("requeue", []))
         for raw in reversed(
             state.get("in_flight", [])
         ):  # games the old process was playing: replay them as a new attempt
             old = Pending.from_json(raw)
+            if old.kind == "panel" and old.panel:
+                folder = self.root / "panels" / old.panel
+                if not any(line.get("game_id") == old.game_id for line in _jsonl(folder / "games.jsonl")):
+                    self._append_game_line(
+                        folder,
+                        {
+                            "game_id": old.game_id,
+                            "status": "interrupted",
+                            "kind": "panel",
+                            "version": old.version,
+                            "error": "owner interrupted before attempt bookkeeping",
+                        },
+                    )
             pending = replace(old, attempt=old.attempt + 1)
             if pending.attempt > self.cfg.max_requeues:
                 self.counts["dropped"] += 1
@@ -533,7 +554,13 @@ class Orchestrator:
             last[base] = str(line.get("status"))
             if last[base] == "finished" and "void" not in line and "error" not in line:
                 done.add(base)
-        open_ = {b for b in by_base if b not in done and last.get(b, "dropped") in ("stopped", "dropped")}
+        open_ = {
+            b
+            for b in by_base
+            if b not in done
+            and last.get(b, "dropped") in ("stopped", "dropped", "failed", "finished")
+            and top.get(b, -1) < self.cfg.max_requeues
+        }
         return by_base, done, top, open_
 
     def _recorded_specs(self, name: str, run: PanelRun) -> list[GameSpec] | None:
@@ -572,7 +599,8 @@ class Orchestrator:
             run.games, run.finished = len(by_base), max(run.finished, len(done))  # games: 0 if its adapter was gone
             run.remaining = len(queued) + len(replays)
             if run.remaining == 0:
-                self.adapters.release(run.version)
+                for version in run.versions or (run.version,):
+                    self.adapters.release(version)
                 self._write_panel_summary(run)
 
     def _set_aside_unfinished(self) -> None:
@@ -625,7 +653,11 @@ class Orchestrator:
             log.info("vLLM %s is %s, serving adapters %s", inst.url, "up" if inst.up else "down", sorted(inst.loaded))
         on_disk = self.adapters.on_disk()
         newest = on_disk[-1] if on_disk else 0
-        await self.fleet.reconcile(self.adapters.wanted(newest, self.current))
+        if self.cfg.league.enabled and newest and newest % self.cfg.league.snapshot_every_versions == 0:
+            self.factory.select_snapshot(newest)
+            self._write("factory.json", self.factory.state_dict())
+        wanted = self.adapters.wanted(newest, self.current) | self.factory.required_versions()
+        await self.fleet.reconcile(wanted)
         everywhere = self.fleet.newest_everywhere(on_disk)
         if everywhere > self.current:
             log.info("adapter v%d is current", everywhere)
@@ -710,6 +742,8 @@ class Orchestrator:
         inst = self._pick(self.current)
         if inst is None:
             return False
+        if not self.factory.required_versions() <= inst.loaded | {0}:
+            return False
         spec = self.factory.next(self.current, inst.url)
         self._write("factory.json", self.factory.state_dict())
         self._launch(Game(spec, "train", self.current, inst.url))
@@ -719,7 +753,7 @@ class Orchestrator:
         for pending in queue:
             version = pending.version if pending.version is not None else self.current
             inst = self._pick(version)
-            if inst is None:
+            if inst is None or not local_versions(repin(pending.spec, version, inst.url)) <= inst.loaded | {0}:
                 continue
             queue.remove(pending)
             spec = repin(pending.spec, version, inst.url, game_id=pending.game_id)
@@ -731,7 +765,8 @@ class Orchestrator:
         return self.root / "panels" / game.panel if game.panel else self.root / "games"
 
     def _launch(self, game: Game) -> None:
-        self.adapters.pin(game.version)
+        for version in local_versions(game.spec) | {game.version}:
+            self.adapters.pin(version)
         self.in_flight[game.spec.game_id] = game
         self.counts["started"] += 1
 
@@ -781,7 +816,8 @@ class Orchestrator:
                 log.exception("finishing %s failed", game.spec.game_id)
                 self.counts["finish_errors"] += 1
         finally:
-            self.adapters.release(game.version)
+            for version in local_versions(game.spec) | {game.version}:
+                self.adapters.release(version)
             self.in_flight.pop(game.spec.game_id, None)
             self.save_state()
             self._wake.set()
@@ -808,11 +844,25 @@ class Orchestrator:
             self._void(game, out_dir, outcome, reason)
         elif outcome.status == "finished":
             results, error = await self._read_results(out_dir, game)
+            panel = self.panels.get(game.panel or "")
+            strict = (
+                panel
+                and panel.config.specs
+                and panel.config.specs.with_suffix(panel.config.specs.suffix + ".sha256").exists()
+            )
+            if results is not None and strict:
+                try:
+                    validate_game(game.spec, results)
+                except (ValueError, TypeError, KeyError) as e:
+                    results, error = None, f"invalid panel result: {e}"
             if results is None:
                 self.counts[f"{game.kind}_failed"] += 1
                 self._panel_done(game, finished=False)
             else:
                 if game.kind == "train":
+                    self.factory.observe(results)
+                    self._write("factory.json", self.factory.state_dict())
+                    self._observe_execution(game.version, results)
                     self._observe_supply(game.spec.game_id, results)
                     if isinstance(self.xport, ActorSide):
                         self.xport.enqueue(game.spec.game_id, game.spec)
@@ -854,14 +904,40 @@ class Orchestrator:
 
     def _credit(self, game_id: str, results: dict[str, Any]) -> int:
         rows = self.credit.rows(results)
-        by_game: dict[str, list[dict[str, Any]]] = {}
-        for row in rows:  # a same-start group's rows come back together, the games' rows named for their own game
-            by_game.setdefault(str(row["game_id"]).rsplit(":", 1)[0], []).append(row)
-        for owner, owned in by_game.items():
-            write_rows(self.root / "inbox", owner, owned)
+        if self.cfg.credit.get("strict_groups", False):
+            write_credit_groups(self.root / "inbox", rows, strict=True)
+        else:
+            by_game: dict[str, list[dict[str, Any]]] = {}
+            for row in rows:
+                by_game.setdefault(str(row["game_id"]).rsplit(":", 1)[0], []).append(row)
+            for owner, owned in by_game.items():
+                write_rows(self.root / "inbox", owner, owned)
         self.counts["rows"] += len(rows)
         self.save_credit()
         return len(rows)
+
+    def _observe_execution(self, version: int, results: dict[str, Any]) -> None:
+        slots = [str(i) for i, seat in enumerate(results.get("spec", {}).get("seats", []), 1) if seat.get("trainable")]
+        try:
+            health = execution_health(results, slots or None)
+        except (ValueError, TypeError, KeyError):
+            self.counts["execution_invalid"] += 1
+            if self.cfg.league.enabled or self.cfg.credit.get("strict_groups", False):
+                self.request_stop("execution health evidence invalid")
+            return
+        aggregate = self.execution.setdefault(str(version), {})
+        for key, value in health.items():
+            if isinstance(value, int):
+                aggregate[key] = aggregate.get(key, 0) + value
+        self._write("execution.json", self.execution)
+        shares = health_shares(aggregate)
+        league = self.cfg.league
+        if (league.enabled or self.cfg.credit.get("strict_groups", False)) and (
+            shares["rejected_share"] > league.max_rejected_share
+            or shares["engine_rejected_share"] > league.max_engine_rejected_share
+            or shares["failed_call_share"] > league.max_failed_call_share
+        ):
+            self.request_stop("execution health limit exceeded")
 
     def _observe_hard(self, game_id: str, results: dict[str, Any]) -> None:
         """Count a credited game toward its opponent's window, on the event loop: the labelling pass mutates the same
@@ -957,7 +1033,12 @@ class Orchestrator:
 
     def panels_finished(self) -> bool:
         """Whether every configured panel has started and played its last game (none queued, none in flight)."""
-        if any(p.name not in self.panels or self.panels[p.name].remaining > 0 for p in self.cfg.panels):
+        if any(
+            p.name not in self.panels
+            or self.panels[p.name].remaining > 0
+            or self.panels[p.name].finished != self.panels[p.name].games
+            for p in self.cfg.panels
+        ):
             return False
         return not any(q.kind == "panel" for q in self.panel_queue)
 
@@ -965,6 +1046,8 @@ class Orchestrator:
         """`stop_when_done`: the run ends, reason "complete", once its panels are played and (for a baseline run that
         feeds distillation) the briefs the games hold would fill `brief_target`."""
         if not self.panels_finished():
+            if all(p.name in self.panels and self.panels[p.name].remaining == 0 for p in self.cfg.panels):
+                self.request_stop("incomplete panels: exhausted or unavailable games")
             return
         if self.supply is not None:
             if self.supply.capacity()["selectable"] < self.cfg.brief_target:
@@ -1092,6 +1175,7 @@ class Orchestrator:
         keep = (
             self.keep_adapters(final=True) | set(self.adapters.pins) | self.adapters.keep | {on_disk[-1], self.current}
         )
+        keep |= self.factory.required_versions()
         keep |= {p.version for p in self.cfg.panels if p.version is not None}
         for inst in self.fleet.instances:
             keep |= inst.loaded | inst.misrooted
@@ -1129,13 +1213,22 @@ class Orchestrator:
                 continue
             if version and version not in self.adapters.on_disk():
                 log.error("panel %s: adapter v%d is not on disk; skipping it", panel.name, version)
-                self.panels[panel.name] = PanelRun(panel, version, 0, 0)
+                self.panels[panel.name] = PanelRun(panel, version, 0, len(specs), finished=len(done))
                 self.save_state()
                 continue
             if panel.kind != "specs":
                 self._write_panel_specs(panel, specs)
-            self.adapters.pin(version)
-            self.panels[panel.name] = PanelRun(panel, version, len(todo), len(specs), finished=len(done))
+            versions = tuple(
+                sorted(
+                    {version}
+                    | set().union(*(local_versions(repin(spec, version, self.cfg.servers.urls[0])) for spec in specs))
+                )
+            )
+            for pinned in versions:
+                self.adapters.pin(pinned)
+            self.panels[panel.name] = PanelRun(
+                panel, version, len(todo), len(specs), finished=len(done), versions=versions
+            )
             for base_id in todo:
                 attempt = top[base_id] + 1 if base_id in top else 0
                 self.panel_queue.append(Pending(by_base[base_id], "panel", base_id, panel.name, version, attempt))
@@ -1152,10 +1245,16 @@ class Orchestrator:
         run = self.panels.get(game.panel or "")
         if run is None:
             return
+        pending = game.as_pending()
+        if not finished and pending.attempt < self.cfg.max_requeues:
+            self.panel_queue.append(replace(pending, attempt=pending.attempt + 1))
+            self.counts["panel_retried"] += 1
+            return
         run.remaining -= 1
         run.finished += finished
         if run.remaining == 0:
-            self.adapters.release(run.version)
+            for version in run.versions or (run.version,):
+                self.adapters.release(version)
             self._write_panel_summary(run)
 
     def _write_panel_summary(self, run: PanelRun, *, stopped: bool = False) -> None:
@@ -1357,6 +1456,15 @@ def _env_float(name: str) -> float | None:
 
 def _first(*values: float | None) -> Any:
     return next((v for v in values if v is not None), None)
+
+
+def local_versions(spec: GameSpec) -> set[int]:
+    versions = set()
+    for seat in spec.seats:
+        if seat.kind == "llm" and (seat.model or "").startswith("local/"):
+            match = re.fullmatch(r"local/policy-v(\d+)", seat.model or "")
+            versions.add(int(match.group(1)) if match else 0)
+    return versions - {0}
 
 
 def write_rows(inbox: Path, game_id: str, rows: Sequence[dict[str, Any]]) -> Path | None:

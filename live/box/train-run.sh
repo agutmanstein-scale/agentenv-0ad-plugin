@@ -37,7 +37,7 @@ while [ $# -gt 0 ]; do
     --start-version) [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || die "--start-version needs a whole number of at least 1"; LEARNER+=("$1" "$2"); shift 2 ;;
     --warmup-updates|--decisions-per-update) [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || die "$1 needs a whole number"; LEARNER+=("$1" "$2"); shift 2 ;;
     --probe-rows) [[ ${2:-} =~ ^[0-9]+$ ]] || die "--probe-rows needs a whole number"; LEARNER+=("$1" "$2"); shift 2 ;;
-    --full-prox|--whole-groups) LEARNER+=("$1"); shift ;;
+    --full-prox|--whole-groups|--strict-groups) LEARNER+=("$1"); shift ;;
     --drift) [[ ${2:-} =~ ^(trip|alarm)$ ]] || die "--drift needs trip or alarm"; LEARNER+=("$1" "$2"); shift 2 ;;
     --grad-norm) [[ ${2:-} =~ ^(trip|alarm)$ ]] || die "--grad-norm needs trip or alarm"; LEARNER+=("$1" "$2"); shift 2 ;;
     --init|--anchor|--baseline) LEARNER+=("$1" "$2"); shift 2 ;;
@@ -61,6 +61,7 @@ else
 fi
 export ZEROAD_MIN_FREE_GB=${ZEROAD_MIN_FREE_GB:-8} ZEROAD_MATCH_CAP_USD=${ZEROAD_MATCH_CAP_USD:-9}
 case $TRAIN_ROOT in "$TRAIN"/*) ;; *) die "the run's root $TRAIN_ROOT must be under $TRAIN (vLLM mounts that for the adapters)" ;; esac
+LEARNER+=(--seed "${TRAIN_LEARNER_SEED:-0}")
 PILOT_TRAIN_GPUS=2,3
 # shellcheck source=/dev/null
 [ ! -f "$ETC/pilot.conf" ] || source "$ETC/pilot.conf"
@@ -82,7 +83,7 @@ if [ "$PLAY_ONLY" = 0 ]; then
   run docker build -q -t zeroad-trainer "$REPO/trainer"
   run docker rm -f zeroad-learner >/dev/null 2>&1 || true
   run docker run -d --name zeroad-learner --gpus "\"device=$TRAIN_GPUS\"" --ipc=host -v "$TRAIN:$TRAIN" \
-    -v "$STATE/hf:/root/.cache/huggingface" zeroad-trainer torchrun --nproc_per_node "$(awk -F, '{print NF}' <<<"$TRAIN_GPUS")" \
+    -v "$STATE/hf:/root/.cache/huggingface" -v "$REPO/src:/repo/src:ro" -e PYTHONPATH=/repo/src zeroad-trainer torchrun --nproc_per_node "$(awk -F, '{print NF}' <<<"$TRAIN_GPUS")" \
     /app/learner.py --base "${ZEROAD_PILOT_MODEL:-Qwen/Qwen3-8B}" --root "$TRAIN_ROOT" --known-tools "$TOOLS" \
     ${SFT_EPOCHS:+--sft --sft-epochs "$SFT_EPOCHS"} ${SFT_LR:+--lr "$SFT_LR"} ${PROBE:+--probe "$PROBE"} ${STATS:+--stats-only "$STATS"} ${BENCH:+--bench "$BENCH" --bench-updates "${BENCH_UPDATES:-5}"} "${LEARNER[@]+"${LEARNER[@]}"}"
 fi
