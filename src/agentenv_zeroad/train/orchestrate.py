@@ -104,7 +104,7 @@ from agentenv_zeroad.train.calibration import LITELLM_URL_ENV, panel_specs
 from agentenv_zeroad.train.config import PanelConfig, RunConfig, check_run, load_config
 from agentenv_zeroad.train.control import Action, ControlWriter, TripWatch
 from agentenv_zeroad.train.distill import DEFAULT_WEIGHTS, LOSING_OPPONENTS, BriefSupply, briefs_of
-from agentenv_zeroad.train.execution import execution_health, health_shares
+from agentenv_zeroad.train.execution import execution_health, health_shares, rejection_limit_exceeded
 from agentenv_zeroad.train.game import ModelFactory, build_model
 from agentenv_zeroad.train.groups import write_credit_groups
 from agentenv_zeroad.train.loopstats import LoopMonitor
@@ -933,8 +933,13 @@ class Orchestrator:
         shares = health_shares(aggregate)
         league = self.cfg.league
         if (league.enabled or self.cfg.credit.get("strict_groups", False)) and (
-            shares["rejected_share"] > league.max_rejected_share
-            or shares["engine_rejected_share"] > league.max_engine_rejected_share
+            rejection_limit_exceeded(aggregate["rejected_orders"], aggregate["orders"],
+                                     league.max_rejected_share, version)
+            or (aggregate["engine_rejections"] > aggregate["engine_commands"]
+                and shares["engine_rejected_share"] > league.max_engine_rejected_share)
+            or rejection_limit_exceeded(aggregate["engine_rejections"],
+                                        max(aggregate["engine_commands"], aggregate["engine_rejections"]),
+                                        league.max_engine_rejected_share, version)
             or shares["failed_call_share"] > league.max_failed_call_share
         ):
             self.request_stop("execution health limit exceeded")

@@ -186,3 +186,57 @@ def test_fixed_strict_training_enforces_the_same_execution_limits(tmp_path, monk
     env.orch.cfg = replace(env.orch.cfg, credit={"strict_groups": True})
     env.orch._observe_execution(0, {"seats": {"1": {"turns": []}}, "sampler": {"1": {"calls": 2, "failed_calls": 1}}})
     assert env.orch.stop_reason == "execution health limit exceeded"
+
+
+@pytest.mark.parametrize("league_enabled", [False, True])
+def test_single_rejected_order_does_not_abort_a_fresh_policy(tmp_path, monkeypatch, league_enabled):
+    env = make(tmp_path, monkeypatch, league={"enabled": league_enabled})
+    env.orch.cfg = replace(env.orch.cfg, credit={"strict_groups": True})
+    env.orch._observe_execution(51, {
+        "seats": {"1": {"turns": [{"orders": [
+            {"status": "rejected"}, *[{"status": "accepted"} for _ in range(20)]
+        ]}]}},
+        "sampler": {"1": {"calls": 8, "failed_calls": 0}},
+    })
+    assert env.orch.stop_reason is None
+    assert env.orch.execution["51"]["rejected_orders"] == 1
+
+
+def test_severely_broken_fresh_policy_still_stops(tmp_path, monkeypatch):
+    env = make(tmp_path, monkeypatch)
+    env.orch.cfg = replace(env.orch.cfg, credit={"strict_groups": True})
+    env.orch._observe_execution(51, {
+        "seats": {"1": {"turns": [{"orders": [
+            *[{"status": "rejected"} for _ in range(10)],
+            *[{"status": "accepted"} for _ in range(11)],
+        ]}]}},
+    })
+    assert env.orch.stop_reason == "execution health limit exceeded"
+
+
+def test_missing_command_logs_cannot_hide_an_engine_rejection(tmp_path, monkeypatch):
+    env = make(tmp_path, monkeypatch)
+    env.orch.cfg = replace(env.orch.cfg, credit={"strict_groups": True})
+    env.orch._observe_execution(51, {"seats": {"1": {"rejections": 1}}})
+    assert env.orch.stop_reason == "execution health limit exceeded"
+
+
+def test_zero_failed_call_limit_still_stops_on_one_failure(tmp_path, monkeypatch):
+    env = make(tmp_path, monkeypatch)
+    env.orch.cfg = replace(env.orch.cfg, credit={"strict_groups": True})
+    env.orch._observe_execution(51, {
+        "seats": {"1": {}}, "sampler": {"1": {"calls": 1000, "failed_calls": 1}}
+    })
+    assert env.orch.stop_reason == "execution health limit exceeded"
+
+
+def test_healthy_old_policy_cannot_mask_a_broken_new_policy(tmp_path, monkeypatch):
+    env = make(tmp_path, monkeypatch)
+    env.orch.cfg = replace(env.orch.cfg, credit={"strict_groups": True})
+    env.orch._observe_execution(50, {
+        "seats": {"1": {"turns": [{"orders": [{"status": "accepted"} for _ in range(10000)]}]}},
+    })
+    env.orch._observe_execution(51, {
+        "seats": {"1": {"turns": [{"orders": [{"status": "rejected"} for _ in range(21)]}]}},
+    })
+    assert env.orch.stop_reason == "execution health limit exceeded"

@@ -33,7 +33,18 @@ def test_campaign_owner_loads_keys_privately_and_never_starts_nested_units(box_s
 
 
 def test_strict_groups_and_recorded_seed_reach_learner_container(box_stubs):
-    from tests.test_live_scripts import TRAIN_CONFIG
+    import sys
+
+    from tests.test_live_scripts import TRAIN_CONFIG, write_exe
+
+    # Exercise the real config and shell wrapper in the existing interpreter;
+    # dependency downloads are outside this flag-forwarding test's boundary.
+    write_exe(box_stubs["bin"] / "uv", f"""#!{sys.executable}
+import os,sys
+args=sys.argv[1:]
+start=args.index('python')
+os.execv(sys.executable,[sys.executable,*args[start+1:]])
+""")
 
     out = run_box(box_stubs, "train-run.sh", str(TRAIN_CONFIG), "--strict-groups", DRY_RUN="1")
     assert out.returncode == 0, out.stderr

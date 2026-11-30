@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -71,3 +72,30 @@ def health_shares(counts: Mapping[str, int]) -> dict[str, Any]:
         "engine_rejected_share": counts["engine_rejections"] / max(counts["engine_commands"],
                                                                     counts["engine_rejections"], 1),
     }
+
+
+def rejection_limit_exceeded(rejected: int, total: int, limit: float, version: int) -> bool:
+    """A conservative training watchdog; promotion still gates the raw rejection share.
+
+    A Chernoff boundary spends 0.001 across two rejection streams, every policy
+    version and every sample count within one run. The weights telescope to one;
+    repeated checks therefore do not reuse a fixed confidence threshold. This
+    boundary assumes conditional Bernoulli rejection probabilities and is only an
+    operational watchdog, not promotion evidence for correlated gameplay orders.
+    """
+    rejected, total, version = _count(rejected), _count(total), _count(version)
+    if rejected > total or not math.isfinite(limit) or not 0 <= limit <= 1:
+        raise ValueError("unusable rejection counts or limit")
+    if not rejected or limit == 1:
+        return False
+    if limit == 0:
+        return True
+    rate = rejected / total
+    if rate <= limit:
+        return False
+    divergence = rate * math.log(rate / limit)
+    if rate < 1:
+        divergence += (1 - rate) * (math.log1p(-rate) - math.log1p(-limit))
+    boundary = (math.log(2 / 0.001) + math.log(version + 1) + math.log(version + 2)
+                + math.log(total) + math.log(total + 1))
+    return total * divergence > boundary

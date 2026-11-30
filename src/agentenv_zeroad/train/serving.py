@@ -133,7 +133,9 @@ class Fleet:
             for version in sorted(inst.misrooted):
                 if await self._unload(inst, version):
                     inst.misrooted.discard(version)
-            for version in sorted(wanted - inst.loaded - {0}):
+                elif version in wanted:
+                    self.load_failures[(inst.url, version)] += 1
+            for version in sorted(wanted - inst.loaded - inst.misrooted - {0}):
                 if await self._load(inst, version):
                     inst.loaded.add(version)
                     self.load_failures.pop((inst.url, version), None)
