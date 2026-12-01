@@ -69,6 +69,7 @@ into a training game. The three amounts that decide when the run stops (`budget_
 
 from __future__ import annotations
 
+import math
 import re
 import shlex
 import sys
@@ -87,6 +88,7 @@ from agentenv_zeroad.pool import TRAIN_IMAGE, TRAIN_PATCHES, physical_cores
 RUN1_MIX = {"bot": 0.10, "petra-1": 0.35, "petra-2": 0.35, "petra-3": 0.10, "base": 0.10}
 TRAIN_MOUNT = "/train"  # where the vLLM containers see the box's train folder
 OPPONENTS = ("bot", "petra-1", "petra-2", "petra-3", "petra-4", "petra-5", "base")
+OPPONENT_BAG_SIZE = 100
 
 
 def _checked(raw: Mapping[str, Any], cls: type, where: str) -> dict[str, Any]:
@@ -151,15 +153,87 @@ class MixConfig:
     weights: Mapping[str, float] = field(default_factory=lambda: dict(RUN1_MIX))
 
     def __post_init__(self) -> None:
-        unknown = set(self.weights) - set(OPPONENTS)
+        unknown = {name for name in self.weights if name not in OPPONENTS and snapshot_version(name) is None}
         if unknown:
             raise ValueError(f"unknown opponents in the mix: {', '.join(sorted(unknown))}")
+        if any(not math.isfinite(w) for w in self.weights.values()) or not math.isfinite(sum(self.weights.values())):
+            raise ValueError("mix weights and their sum must be finite")
         if any(w < 0 for w in self.weights.values()) or sum(self.weights.values()) <= 0:
             raise ValueError("mix weights must be non-negative and not all zero")
 
     def shares(self) -> dict[str, float]:
         total = sum(self.weights.values())
         return {k: w / total for k, w in self.weights.items() if w > 0}
+
+
+def snapshot_version(name: str) -> int | None:
+    """The immutable non-base adapter encoded in a league opponent name."""
+    match = re.fullmatch(r"snapshot-([1-9]\d*)", name)
+    return int(match[1]) if match else None
+
+
+@dataclass(frozen=True)
+class LeagueConfig:
+    enabled: bool = False
+    snapshots: tuple[int, ...] = ()
+    max_snapshots: int = 3
+    snapshot_share_cap: float = 0.20  # combined frozen base plus non-base snapshots
+    snapshot_every_versions: int = 5
+    window_games: int = 400
+    minimum_games: int = 8
+    exploration_floor: float = 0.02
+    probe_floor: float = 0.05
+    signal_free_cap: float = 0.10
+    max_share_change: float = 0.10
+    smoothing: float = 2.0
+    dispersion_scale: float = 0.25
+    max_rejected_share: float = 0.02
+    max_failed_call_share: float = 0.0
+    max_engine_rejected_share: float = 0.02
+
+    def __post_init__(self) -> None:
+        for name in ("max_snapshots", "snapshot_every_versions", "window_games", "minimum_games"):
+            value = getattr(self, name)
+            minimum = 0 if name == "max_snapshots" else 1
+            if type(value) is not int or value < minimum:
+                raise ValueError(f"league.{name} must be a whole number at least {minimum}")
+        for name in (
+            "snapshot_share_cap",
+            "exploration_floor",
+            "probe_floor",
+            "signal_free_cap",
+            "max_share_change",
+            "max_rejected_share",
+            "max_failed_call_share",
+            "max_engine_rejected_share",
+        ):
+            value = getattr(self, name)
+            if not math.isfinite(value) or not 0 <= value <= 1:
+                raise ValueError(f"league.{name} must be a finite share from 0 to 1")
+        for name in ("smoothing", "dispersion_scale"):
+            if not math.isfinite(getattr(self, name)) or getattr(self, name) <= 0:
+                raise ValueError(f"league.{name} must be finite and positive")
+        if not 0 < self.exploration_floor <= self.probe_floor <= self.signal_free_cap:
+            raise ValueError("league.exploration_floor <= probe_floor <= signal_free_cap must be positive")
+        if self.max_share_change < self.probe_floor:
+            raise ValueError("league.max_share_change must allow a new opponent's probe_floor")
+        if self.minimum_games > self.window_games:
+            raise ValueError("league.minimum_games must be at most window_games")
+        if self.max_snapshots * self.probe_floor > self.snapshot_share_cap + 1e-12:
+            raise ValueError("league.snapshot_share_cap cannot accommodate every snapshot's probe_floor")
+        floor_count = math.ceil(self.probe_floor * OPPONENT_BAG_SIZE - 1e-9)
+        if floor_count * self.max_snapshots > math.floor(self.snapshot_share_cap * OPPONENT_BAG_SIZE + 1e-9):
+            raise ValueError("league.snapshot_share_cap cannot fit the integer probe floors")
+        if floor_count / OPPONENT_BAG_SIZE > min(self.max_share_change, self.signal_free_cap) + 1e-12:
+            raise ValueError("league.max_share_change and signal_free_cap must fit the integer probe floor")
+        snapshots = tuple(self.snapshots)
+        if any(type(v) is not int or v <= 0 for v in snapshots) or len(set(snapshots)) != len(snapshots):
+            raise ValueError("league.snapshots must contain unique positive integer versions")
+        if len(snapshots) > self.max_snapshots:
+            raise ValueError("league.snapshots exceed max_snapshots")
+        if not self.enabled and snapshots:
+            raise ValueError("league.snapshots require league.enabled")
+        object.__setattr__(self, "snapshots", snapshots)
 
 
 @dataclass(frozen=True)
@@ -390,6 +464,8 @@ class RunConfig:
         TRAIN_PATCHES  # its zeroad.patches label must name these; () accepts the PPA image
     )
     seed: int = 0
+    learner_seed: int | None = None
+    league: LeagueConfig = field(default_factory=LeagueConfig)
     ledger: Path | None = None  # frontier spend, as budget.sh's spend.jsonl; default ROOT/spend.jsonl
     sync_interval_s: float = 900.0
     sync_retry_s: float = 30.0
@@ -419,6 +495,11 @@ class RunConfig:
     transport: TransportConfig = field(default_factory=TransportConfig)
 
     def __post_init__(self) -> None:
+        if type(self.seed) is not int or (self.learner_seed is not None and type(self.learner_seed) is not int):
+            raise ValueError("seed and learner_seed must be integers")
+        if self.learner_seed is None:
+            object.__setattr__(self, "learner_seed", self.seed)
+        self._check_league()
         if self.train_hours is not None and not 0 < self.train_hours <= self.duration_hours:
             raise ValueError("train_hours is above 0 and at most duration_hours")
         if self.init_version < 0:
@@ -446,6 +527,34 @@ class RunConfig:
             raise ValueError("an actor plays training games only: no panels, panels_only or hard_states")
         self._resolve_adapter_dir()
         self._check_held_out()
+
+    def _check_league(self) -> None:
+        references = {snapshot_version(name) for name in self.mix.weights if snapshot_version(name) is not None}
+        if references and not self.league.enabled:
+            raise ValueError("snapshot mix opponents require league.enabled")
+        registered = set(self.league.snapshots) | ({self.init_version} if self.init_version > 0 else set())
+        if references - registered:
+            raise ValueError("snapshot mix opponents must reference league.snapshots or init_version")
+        if not self.league.enabled:
+            return
+        base_pool = [name for name in self.mix.shares() if snapshot_version(name) is None]
+        if not any(name != "base" for name in base_pool):
+            raise ValueError("league.mix needs at least one non-frozen opponent")
+        frozen_members = self.league.max_snapshots + int("base" in base_pool)
+        reserve_count = math.ceil(self.league.probe_floor * OPPONENT_BAG_SIZE - 1e-9)
+        if frozen_members * reserve_count > math.floor(self.league.snapshot_share_cap * OPPONENT_BAG_SIZE + 1e-9):
+            raise ValueError("league.snapshot_share_cap cannot fit the combined base and snapshot probe floors")
+        if (len(base_pool) + self.league.max_snapshots) * self.league.probe_floor > 1:
+            raise ValueError("league.probe_floor cannot fit the opponent pool")
+        if (len(base_pool) + self.league.max_snapshots) * math.ceil(
+            self.league.probe_floor * OPPONENT_BAG_SIZE - 1e-9
+        ) > OPPONENT_BAG_SIZE:
+            raise ValueError("league.probe_floor cannot fit the integer opponent bag")
+        if (
+            sum(w for name, w in self.mix.shares().items() if name == "base" or snapshot_version(name) is not None)
+            > self.league.snapshot_share_cap + 1e-12
+        ):
+            raise ValueError("league.snapshot_share_cap is below the configured frozen-policy mix share")
 
     def _resolve_adapter_dir(self) -> None:
         """The container path of ROOT/adapters, derived from root (or checked against it when written out)."""
@@ -532,6 +641,7 @@ class RunConfig:
                 p["specs"] = Path(p["specs"])
         hard = _checked(top.pop("hard_states", {}), HardStateConfig, "hard_states")
         transport = _checked(top.pop("transport", {}), TransportConfig, "transport")
+        league = _checked(top.pop("league", {}), LeagueConfig, "league")
         credit = dict(top.pop("credit", {}))
         critic = credit.pop("critic", None)
         s3 = top.pop("s3", {})
@@ -559,6 +669,7 @@ class RunConfig:
             panels=tuple(PanelConfig(**p) for p in panels),
             hard_states=HardStateConfig(**hard),
             transport=TransportConfig(**transport),
+            league=LeagueConfig(**_tuples(league)),
             s3_uri=s3_uri,
             credit=credit,
             critic=dict(critic) if critic is not None else None,
@@ -618,6 +729,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"TRAIN_TRANSPORT_ROLE={cfg.transport.role if cfg.transport.enabled else 'none'}\n"
         f"TRAIN_ACTOR_ID={shlex.quote(cfg.transport.actor_id if cfg.transport.actor else '')}\n"
         f"TRAIN_SHUTDOWN={int(cfg.shutdown)}\n"
+        f"TRAIN_LEARNER_SEED={cfg.learner_seed}\n"
         f"TRAIN_SERVER_URLS={shlex.quote(' '.join(cfg.servers.urls))}"
     )
     return 0

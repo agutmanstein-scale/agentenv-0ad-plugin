@@ -1,0 +1,36 @@
+# Copy to the existing training box and adjust paths/budget/deadline before launch.
+# This is an absolute shared ceiling, including previous box/model spend since last reset.
+campaign_id = "automatic-mainland-1"
+root = "/var/lib/zeroad-live/train/campaigns/automatic-mainland-1"
+run_template = "s2/run1.toml"
+budget_usd = 920
+max_hours = 70
+max_trials = 2
+train_hours = 8
+# Each arm has 8 h training plus at most 3 h for its development panel.
+evaluation_hours = 3
+completion_hours = 1
+development_games = 192
+confirmation_games = 192
+evaluation_horizon_minutes = 45
+development_seed_low = 1100000
+confirmation_seed_low = 1200000
+seed_domain_size = 10000
+game_seed = 41
+learner_seed = 41
+analyst_seed = 41
+alpha = 0.05
+min_win_gain = 0.05
+max_loss_regression = 0.02
+max_rejected_share = 0.02
+max_failed_call_share = 0
+shutdown = true
+# Optional warm start: exact adapter directory with weights/config, no human demonstrations.
+# initial_adapter = "/var/lib/zeroad-live/train/s2/run1/adapters/v50"
+
+[analyst]
+model = "local/selected"
+max_tokens = 1024
+timeout_s = 120
+external_cap_usd = 0
+invalid_policy = "stop"

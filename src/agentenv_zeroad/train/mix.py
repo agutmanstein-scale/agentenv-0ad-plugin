@@ -38,10 +38,11 @@ from agentenv_zeroad.interface import Interface
 from agentenv_zeroad.pilot.games import version_model
 from agentenv_zeroad.scenario import AI_BEHAVIORS
 from agentenv_zeroad.spend import LOCAL_PREFIX
-from agentenv_zeroad.train.config import RunConfig
+from agentenv_zeroad.train.config import OPPONENT_BAG_SIZE, RunConfig, snapshot_version
+from agentenv_zeroad.train.league import OpponentLeague
 from agentenv_zeroad.train.spec import DEFAULT_MAX_TOKENS, TRAIN_SAMPLING, GameSpec, SeatSpec
 
-BLOCK = 100
+BLOCK = OPPONENT_BAG_SIZE
 PETRA_BEHAVIORS = tuple(b for b in AI_BEHAVIORS if b != "random")
 EXTRA_BODY = {"chat_template_kwargs": {"enable_thinking": False}}
 
@@ -65,6 +66,22 @@ class GameFactory:
         self._uncapped: list[bool] = []
         self._pairs = cfg.training_civ_pairs()
         self._group: dict[str, Any] | None = None  # the start being repeated and how many more times to deal it
+        self.league = OpponentLeague(cfg)
+
+    def observe(self, results: Mapping[str, Any]) -> None:
+        """Observe completed training outcomes; evaluation callers do not call this hook."""
+        self.league.observe(results)
+
+    def select_snapshot(self, version: int) -> None:
+        self.league.select_snapshot(version)
+
+    def required_versions(self) -> set[int]:
+        """Selected opponents plus every snapshot still queued or in an unfinished repeated start."""
+        required = set(self.league.snapshots) if self.cfg.league.enabled else set()
+        queued = list(self._opponents)
+        if self._group and self._group["left"] > 0:
+            queued.append(self._group["start"]["opponent"])
+        return required | {version for name in queued if (version := snapshot_version(name)) is not None}
 
     def next(self, version: int, url: str) -> GameSpec:
         """The next training game, its policy seat on adapter `version` served at `url`."""
@@ -121,7 +138,7 @@ class GameFactory:
 
     def _draw_opponent(self) -> str:
         if not self._opponents:
-            self._opponents = deal(self.cfg.mix.shares(), BLOCK)
+            self._opponents = self.league.bag(BLOCK) if self.cfg.league.enabled else deal(self.cfg.mix.shares(), BLOCK)
             self.rng.shuffle(self._opponents)
         return self._opponents.pop()
 
@@ -142,13 +159,16 @@ class GameFactory:
 
     def state_dict(self) -> dict[str, Any]:
         version, internal, gauss = self.rng.getstate()
-        return {
+        state = {
             "index": self.index,
             "rng": [version, list(internal), gauss],
             "opponents": list(self._opponents),
             "uncapped": list(self._uncapped),
             "group": self._group,
         }
+        if self.cfg.league.enabled:
+            state["league"] = self.league.state_dict()
+        return state
 
     def load_state_dict(self, state: Mapping[str, Any]) -> None:
         version, internal, gauss = state["rng"]
@@ -157,6 +177,8 @@ class GameFactory:
         self._opponents, self._uncapped = list(state["opponents"]), list(state["uncapped"])
         group = state.get("group")
         self._group = {"left": int(group["left"]), "start": dict(group["start"])} if group else None
+        if self.cfg.league.enabled and "league" in state:
+            self.league.load_state_dict(state["league"])
 
     def _llm_seat(self, civ: str, version: int, url: str, *, trainable: bool = False) -> SeatSpec:
         return llm_seat(self.cfg, civ, version, url, trainable=trainable)
@@ -166,6 +188,8 @@ class GameFactory:
             return SeatSpec(kind="bot", civ=civ)
         if opponent == "base":
             return self._llm_seat(civ, 0, url)
+        if (version := snapshot_version(opponent)) is not None:
+            return replace(self._llm_seat(civ, version, url), name=opponent)
         return SeatSpec(kind="petra", civ=civ, difficulty=int(opponent.removeprefix("petra-")), behaviour=behaviour)
 
 

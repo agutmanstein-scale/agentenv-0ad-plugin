@@ -246,6 +246,7 @@ class LearnerConfig:
     whole_groups: bool = (
         False  # batch whole start groups (the rows' `group`), freshest first, and keep them in one minibatch
     )
+    strict_groups: bool = False  # validate and admit complete atomic group artifacts; legacy rows by default
     bench: bool = False  # bench mode: updates publish, checkpoint and log nothing
     start_version: int = 0  # --init's version number: published already, so the first update is start_version + 1
 
@@ -408,6 +409,9 @@ class Inbox:
         self.holdout: list[Decision] = []  # SFT mode: rows never trained on, for the epoch-end entropy
         self.probe: list[Decision] = []  # RL: rows reserved for the held-out between-version KL, never trained on
         self.probe_games: set[str] = set()
+        self.probe_groups: set[str] = set()
+        self.group_versions: dict[str, list[int]] = {}
+        self.seen_groups: set[str] = set()
         self.probe_sent = False
         self.epoch, self.epoch_trained, self.finished = 1, 0, False
         self.counts: Counter[str] = Counter()
@@ -423,6 +427,8 @@ class Inbox:
         return accepted
 
     def _read(self, path: Path) -> int:
+        if self.cfg.strict_groups and not self.cfg.sft:
+            return self._read_group(path)
         accepted = 0
         for line in path.read_text().splitlines():
             if not line.strip():
@@ -455,6 +461,85 @@ class Inbox:
             accepted += 1
             self.counts["accepted"] += 1
         return accepted
+
+    def _read_group(self, path: Path) -> int:
+        """Parse the whole artifact before changing admission, probe or pool state."""
+        from agentenv_zeroad.train.groups import validate_credit_group
+
+        obj: Any = None
+        try:
+            obj = json.loads(path.read_text())
+            if isinstance(obj, dict) and obj.get("sft") is True:
+                self._keep_aux(parse_row(obj, self.cfg.max_len))
+                return 0
+            raw = validate_credit_group(obj)
+            rows = [parse_row(row, self.cfg.max_len) for row in raw]
+        except (ValueError, TypeError, OverflowError) as error:
+            if isinstance(obj, dict) and obj.get("sft") is True:
+                reason = error.reason if isinstance(error, RowRejected) else "bad_json"
+                self.counts[f"aux_rejected:{reason}"] += 1
+                return 0
+            size = len(obj["rows"]) if isinstance(obj, dict) and isinstance(obj.get("rows"), list) else 1
+            self._reject_group("malformed", size)
+            return 0
+        group = obj["group"]
+        if group in self.seen_groups:
+            self._reject_group("duplicate", len(rows))
+            return 0
+        self.seen_groups.add(group)
+        self.group_versions[group] = list(obj["versions"])
+        self.pool.extend(rows)
+        self.counts["groups_accepted"] += 1
+        self.counts["accepted"] += len(rows)
+        return len(rows)
+
+    def _reject_group(self, reason: str, size: int) -> None:
+        self.counts[f"groups_rejected:{reason}"] += 1
+        key = (
+            "stale"
+            if reason == "stale"
+            else "rejected:future_version"
+            if reason == "future_version"
+            else f"rejected:group_{reason}"
+        )
+        self.counts[key] += size
+
+    def _strict_pool(self, current_version: int) -> list[Decision]:
+        """Reject versions and reserve the probe at the complete-group boundary before selecting training rows."""
+        groups: dict[str, list[Decision]] = {}
+        for row in self.pool:
+            groups.setdefault(row.group, []).append(row)
+        keep = []
+        for group, rows in groups.items():
+            versions = self.group_versions.get(group)
+            reason = (
+                "malformed"
+                if not versions
+                else "future_version"
+                if max(versions) > current_version
+                else "stale"
+                if min(versions) < current_version - self.cfg.max_staleness
+                else ""
+            )
+            if reason:
+                self._reject_group(reason, len(rows))
+                self.group_versions.pop(group, None)
+            elif not self._reserve_group_for_probe(group, rows):
+                keep.extend(rows)
+        return keep
+
+    def _reserve_group_for_probe(self, group: str, rows: list[Decision]) -> bool:
+        if self.cfg.probe_rows <= 0:
+            return False
+        if len(self.probe) >= self.cfg.probe_rows or zlib.crc32(f"probe:{self.cfg.seed}:{group}".encode()) % 4:
+            return False
+        self.probe_groups.add(group)
+        self.probe_games.update(row.game_id for row in rows)
+        self.probe.extend(rows)  # The complete last group may overshoot the target.
+        self.counts["probe_rows"] += len(rows)
+        self.counts["probe_groups"] += 1
+        self.group_versions.pop(group, None)
+        return True
 
     def held_out(self, row: Decision) -> bool:
         """Whether an SFT row is in the held-out slice: a hash of its game_id, so the same rows are held out however
@@ -501,6 +586,8 @@ class Inbox:
 
         With `flush` (SFT only, once the inbox has gone quiet) the rows left over, fewer than a batch, are taken
         too: a finite SFT set would otherwise never train on its remainder."""
+        if self.cfg.strict_groups and not self.cfg.sft:
+            self.pool = self._strict_pool(current_version)
         floor = current_version - self.cfg.max_staleness
         keep = []
         for row in self.pool:
@@ -519,9 +606,13 @@ class Inbox:
         if len(self.pool) < n or not self.pool:
             return None
         order = sorted(range(len(self.pool)), key=lambda i: (-self.pool[i].version, i))
-        chosen = set(self._whole_groups(order, n) if self.cfg.whole_groups and not self.cfg.sft else order[:n])
+        grouped = (self.cfg.whole_groups or self.cfg.strict_groups) and not self.cfg.sft
+        chosen = set(self._whole_groups(order, n) if grouped else order[:n])
         batch = [self.pool[i] for i in sorted(chosen)]
         self.pool = [row for i, row in enumerate(self.pool) if i not in chosen]
+        if self.cfg.strict_groups:
+            for row in batch:
+                self.group_versions.pop(row.group, None)
         if self.cfg.sft:
             self.epoch_trained += len(batch)
         return batch
@@ -1016,7 +1107,7 @@ class Learner:
         return evaluate_tripwires(list(self.recent), self.baseline, self.tripwire_config)
 
     def _minibatches(self, rows: list[Decision]) -> list[list[Decision]]:
-        if self.cfg.whole_groups and not self.cfg.sft and self.cfg.minibatches > 1:
+        if (self.cfg.whole_groups or self.cfg.strict_groups) and not self.cfg.sft and self.cfg.minibatches > 1:
             grouped = self._group_minibatches(rows)
             if grouped:
                 return grouped
@@ -1042,6 +1133,8 @@ class Learner:
             out[-1] += g
             if len(out) < m and sum(len(b) for b in out) >= n * len(out) // m:
                 out.append([])
+        if self.cfg.strict_groups:
+            return [batch for batch in out if batch]  # Fewer optimizer steps preserve an indivisible strict group.
         return out if len(out) == m and all(out) else None
 
     def _base_sample(self, rows: Sequence[Decision]) -> set[int]:
@@ -1939,6 +2032,11 @@ def parse() -> argparse.Namespace:
         action="store_true",
         help="RL: batch whole start groups (the rows' `group`), freshest first, and keep each in one minibatch",
     )
+    p.add_argument(
+        "--strict-groups",
+        action="store_true",
+        help="RL: require complete atomic credit groups; reject invalid groups and reserve probes whole",
+    )
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--dtype", default="bfloat16")
     p.add_argument("--poll", type=float, default=2.0)
@@ -1990,7 +2088,8 @@ def main() -> None:
         anchor_beta0=args.anchor_beta0, anchor_decay=args.anchor_decay, aux_alpha0=args.aux_alpha0,
         aux_decay=args.aux_decay, warmup_updates=args.warmup_updates, decisions_per_update=args.decisions_per_update,
         full_prox=args.full_prox, kl_check_fraction=args.kl_check_fraction, probe_rows=args.probe_rows,
-        whole_groups=args.whole_groups, bench=bool(args.bench), start_version=args.start_version,
+        whole_groups=args.whole_groups, strict_groups=args.strict_groups,
+        bench=bool(args.bench), start_version=args.start_version,
     )  # fmt: skip
     log.info("init: %s; anchor: %s", cfg.init or "none", cfg.anchor or "base model")
     model = build_model(cfg, device)

@@ -50,3 +50,7 @@ engine's source), which are GPL-2.0-or-later like 0 A.D. itself (`COPYING` in ea
 `tests/fixtures/templates_rome.json`, an extract of the game's data that keeps its licenses
 (`tests/fixtures/README.md`). 0 A.D. is © Wildfire Games: its code is GPL-2.0-or-later and its art and other data are CC
 BY-SA 3.0. The engine is installed from its PPA when an image is built, and none of it is in this repository.
+
+## Autonomous training campaigns
+
+The [automated learning runbook](docs/automated-learning.md) describes control/proposal PPO experiments without human gameplay, bounded opponent leagues, complete credit groups and fresh conquest-based confirmation. Start with `live/campaign.example.toml` and the offline `agentenv_zeroad.train.campaign check` / `plan` commands. Execution uses one existing-box campaign owner and the shared budget ceiling; preview commands launch no training.
