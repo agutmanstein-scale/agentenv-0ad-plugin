@@ -933,13 +933,19 @@ class Orchestrator:
         shares = health_shares(aggregate)
         league = self.cfg.league
         if (league.enabled or self.cfg.credit.get("strict_groups", False)) and (
-            rejection_limit_exceeded(aggregate["rejected_orders"], aggregate["orders"],
-                                     league.max_rejected_share, version)
-            or (aggregate["engine_rejections"] > aggregate["engine_commands"]
-                and shares["engine_rejected_share"] > league.max_engine_rejected_share)
-            or rejection_limit_exceeded(aggregate["engine_rejections"],
-                                        max(aggregate["engine_commands"], aggregate["engine_rejections"]),
-                                        league.max_engine_rejected_share, version)
+            rejection_limit_exceeded(
+                aggregate["rejected_orders"], aggregate["orders"], league.max_rejected_share, version
+            )
+            or (
+                aggregate["engine_rejections"] > aggregate["engine_commands"]
+                and shares["engine_rejected_share"] > league.max_engine_rejected_share
+            )
+            or rejection_limit_exceeded(
+                aggregate["engine_rejections"],
+                max(aggregate["engine_commands"], aggregate["engine_rejections"]),
+                league.max_engine_rejected_share,
+                version,
+            )
             or shares["failed_call_share"] > league.max_failed_call_share
         ):
             self.request_stop("execution health limit exceeded")

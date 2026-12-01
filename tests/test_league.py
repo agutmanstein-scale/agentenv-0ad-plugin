@@ -23,12 +23,15 @@ def outcome(opponent, index, reward_outcome="won", *, group=None, ended_by="conq
     elif opponent == "base":
         other = {"kind": "llm", "civ": "pers"}
     else:
-        other = {"kind": "petra", "civ": "pers", "difficulty": int(opponent.split("-")[1]),
-                 "behaviour": "balanced"}
+        other = {"kind": "petra", "civ": "pers", "difficulty": int(opponent.split("-")[1]), "behaviour": "balanced"}
     data = results(
-        f"r1-g{index:06d}", opponent=other, ended_by=ended_by,
+        f"r1-g{index:06d}",
+        opponent=other,
+        ended_by=ended_by,
         outcomes=(reward_outcome, {"won": "lost", "lost": "won", "drawn": "drawn"}.get(reward_outcome, "unknown")),
-        net_worth=(5000 + margin, 5000), rows=[], model_2="local/qwen-base",
+        net_worth=(5000 + margin, 5000),
+        rows=[],
+        model_2="local/qwen-base",
     )
     data["spec"].update(group=group or f"r1-s{index // 4:06d}", map="mainland", seed=index // 4 + 1, ai_seed=100)
     return data
@@ -48,11 +51,10 @@ def exhaust_bag(factory):
 @pytest.mark.parametrize("initial", [0, 7])
 def test_disabling_league_preserves_the_full_legacy_stream(tmp_path, initial):
     legacy = GameFactory(config(tmp_path, games={"seed_group": 4}, seed=83, init_version=initial))
-    explicit = GameFactory(config(tmp_path, games={"seed_group": 4}, seed=83, init_version=initial,
-                                  league={"enabled": False}))
-    assert [legacy.next(i, HOSTS[i % 2]) for i in range(812)] == [
-        explicit.next(i, HOSTS[i % 2]) for i in range(812)
-    ]
+    explicit = GameFactory(
+        config(tmp_path, games={"seed_group": 4}, seed=83, init_version=initial, league={"enabled": False})
+    )
+    assert [legacy.next(i, HOSTS[i % 2]) for i in range(812)] == [explicit.next(i, HOSTS[i % 2]) for i in range(812)]
     assert "league" not in explicit.state_dict()
 
 
@@ -62,15 +64,32 @@ def test_nonfinite_mix_weights_are_rejected(weight):
         MixConfig(weights={"bot": weight})
 
 
-@pytest.mark.parametrize("setting", [
-    {"window_games": 0}, {"window_games": 2.5}, {"minimum_games": 0}, {"minimum_games": 401},
-    {"max_snapshots": -1}, {"snapshot_every_versions": 0}, {"snapshots": [0]}, {"snapshots": [1, 1]},
-    {"snapshots": [1, 2, 3, 4]}, {"snapshot_share_cap": 1.01}, {"snapshot_share_cap": float("nan")},
-    {"exploration_floor": -0.1}, {"probe_floor": float("inf")}, {"signal_free_cap": 0.01},
-    {"max_share_change": 0.001}, {"smoothing": 0}, {"dispersion_scale": float("nan")},
-    {"snapshot_share_cap": 0.10}, {"max_rejected_share": float("nan")},
-    {"max_failed_call_share": -0.1}, {"max_engine_rejected_share": 1.1},
-])
+@pytest.mark.parametrize(
+    "setting",
+    [
+        {"window_games": 0},
+        {"window_games": 2.5},
+        {"minimum_games": 0},
+        {"minimum_games": 401},
+        {"max_snapshots": -1},
+        {"snapshot_every_versions": 0},
+        {"snapshots": [0]},
+        {"snapshots": [1, 1]},
+        {"snapshots": [1, 2, 3, 4]},
+        {"snapshot_share_cap": 1.01},
+        {"snapshot_share_cap": float("nan")},
+        {"exploration_floor": -0.1},
+        {"probe_floor": float("inf")},
+        {"signal_free_cap": 0.01},
+        {"max_share_change": 0.001},
+        {"smoothing": 0},
+        {"dispersion_scale": float("nan")},
+        {"snapshot_share_cap": 0.10},
+        {"max_rejected_share": float("nan")},
+        {"max_failed_call_share": -0.1},
+        {"max_engine_rejected_share": 1.1},
+    ],
+)
 def test_invalid_league_settings_fail_at_config_load(tmp_path, setting):
     with pytest.raises(ValueError, match=r"league\."):
         config(tmp_path, league={"enabled": True, **setting})
@@ -90,13 +109,19 @@ def test_only_valid_completed_training_outcomes_enter_the_window(tmp_path):
     valid = outcome("bot", 0)
     factory.observe(valid)
     factory.observe(valid)  # delivery replay must not bias the estimate
-    for index, mutate in enumerate([
-        lambda r: r.update(status="aborted"), lambda r: r.update(voided=True),
-        lambda r: r.update(phase="evaluation"), lambda r: r["spec"].update(game_id="r1-panel-g000003"),
-        lambda r: r.update(ended_by="engine_error"), lambda r: r["seats"]["1"].update(outcome="unknown"),
-        lambda r: r["spec"]["seats"][0].update(trainable=False),
-        lambda r: r["seats"]["2"].update(outcome="won"),
-    ], 1):
+    for index, mutate in enumerate(
+        [
+            lambda r: r.update(status="aborted"),
+            lambda r: r.update(voided=True),
+            lambda r: r.update(phase="evaluation"),
+            lambda r: r["spec"].update(game_id="r1-panel-g000003"),
+            lambda r: r.update(ended_by="engine_error"),
+            lambda r: r["seats"]["1"].update(outcome="unknown"),
+            lambda r: r["spec"]["seats"][0].update(trainable=False),
+            lambda r: r["seats"]["2"].update(outcome="won"),
+        ],
+        1,
+    ):
         data = outcome("bot", index)
         mutate(data)
         factory.observe(data)
@@ -106,8 +131,11 @@ def test_only_valid_completed_training_outcomes_enter_the_window(tmp_path):
 def test_cap_outcomes_and_policy_version_window_are_reported(tmp_path):
     factory = league_factory(tmp_path)
     for i in range(4):
-        factory.observe(outcome("bot", i, "won" if i % 2 == 0 else "lost",
-                                ended_by="time_cap", margin=2000 if i % 2 == 0 else -2000))
+        factory.observe(
+            outcome(
+                "bot", i, "won" if i % 2 == 0 else "lost", ended_by="time_cap", margin=2000 if i % 2 == 0 else -2000
+            )
+        )
     metrics = factory.league.summary()["opponents"]["bot"]
     assert metrics["cap_wins"] == metrics["cap_losses"] == 2
     assert metrics["conquest_wins"] == metrics["conquest_losses"] == 0
@@ -221,9 +249,7 @@ def test_snapshot_selection_preserves_the_queued_bag_and_frozen_group(tmp_path):
     assert {2, 3} <= factory.required_versions()
     rest = [factory.next(8 + i, HOSTS[i % 2]) for i in range(3)]
     assert len({start_of(s) for s in [first, *rest]}) == 1
-    assert [next(s for s in spec.seats if not s.trainable).model for spec in [first, *rest]] == [
-        "local/policy-v2"
-    ] * 4
+    assert [next(s for s in spec.seats if not s.trainable).model for spec in [first, *rest]] == ["local/policy-v2"] * 4
     moved = repin(first, 22, HOSTS[1])
     assert next(s for s in moved.seats if not s.trainable).model == "local/policy-v2"
     for _ in range(BLOCK * 8):
@@ -242,15 +268,15 @@ def test_league_restart_replays_bags_observations_and_group_identity(tmp_path):
     resumed.load_state_dict(saved)
     factory.select_snapshot(4)
     resumed.select_snapshot(4)
-    assert [factory.next(i, HOSTS[i % 2]) for i in range(900)] == [
-        resumed.next(i, HOSTS[i % 2]) for i in range(900)
-    ]
+    assert [factory.next(i, HOSTS[i % 2]) for i in range(900)] == [resumed.next(i, HOSTS[i % 2]) for i in range(900)]
     assert factory.league.summary() == resumed.league.summary()
 
 
 def test_league_training_never_draws_or_learns_held_out_starts(tmp_path):
-    factory = league_factory(tmp_path, held_out={"civ_pairs": [["rome", "pers"]], "seeds": [3],
-                                               "seed_ranges": [[10, 30]], "maps": ["tundra"]})
+    factory = league_factory(
+        tmp_path,
+        held_out={"civ_pairs": [["rome", "pers"]], "seeds": [3], "seed_ranges": [[10, 30]], "maps": ["tundra"]},
+    )
     factory.select_snapshot(2)
     for _ in range(420):
         spec = factory.next(7, HOSTS[0])
@@ -289,8 +315,10 @@ def test_fully_signal_free_pool_relaxes_caps_instead_of_failing(tmp_path):
     summary = factory.league.summary()
     assert summary["caps_relaxed"] is True
     assert sum(summary["weights"].values()) == pytest.approx(1)
-    assert sum(w for name, w in summary["weights"].items()
-               if name == "base" or name.startswith("snapshot-")) <= 0.20 + 1e-9
+    assert (
+        sum(w for name, w in summary["weights"].items() if name == "base" or name.startswith("snapshot-"))
+        <= 0.20 + 1e-9
+    )
     assert len({round(summary["weights"][name], 8) for name in mix if name != "base"}) == 1
 
 
@@ -340,9 +368,11 @@ def test_expiring_many_opponent_windows_preserves_probe_floors_and_change_bound(
 
 
 def test_fractional_probe_floors_are_rounded_up_in_actual_snapshot_bags(tmp_path):
-    factory = league_factory(tmp_path, mix={"bot": 20, "petra-1": 9, "petra-2": 12, "petra-3": 17,
-                                           "petra-4": 1, "petra-5": 15, "base": 8},
-                             league={"probe_floor": 0.025, "max_share_change": 0.10, "snapshots": [1, 2, 3]})
+    factory = league_factory(
+        tmp_path,
+        mix={"bot": 20, "petra-1": 9, "petra-2": 12, "petra-3": 17, "petra-4": 1, "petra-5": 15, "base": 8},
+        league={"probe_floor": 0.025, "max_share_change": 0.10, "snapshots": [1, 2, 3]},
+    )
     counts = Counter()
     for i in range(BLOCK * 4):
         spec = factory.next(9, HOSTS[0])

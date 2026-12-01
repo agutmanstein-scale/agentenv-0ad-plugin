@@ -102,8 +102,13 @@ def _runtime_identity(data: Mapping[str, Any], played: GameSpec) -> None:
         raise ValueError("runtime seats do not match the game spec")
     for i, expected in enumerate(played.seats, 1):
         actual, plan = seats[str(i)], expected.plan(i)
-        for key, value in {"player": i, "kind": plan.kind, "civ": expected.civ,
-                           "interface": expected.interface, "name": plan.name}.items():
+        for key, value in {
+            "player": i,
+            "kind": plan.kind,
+            "civ": expected.civ,
+            "interface": expected.interface,
+            "name": plan.name,
+        }.items():
             if actual.get(key) != value:
                 raise ValueError(f"runtime seat {i} {key} differs from its spec")
         if expected.kind == "petra":
@@ -114,11 +119,16 @@ def _runtime_identity(data: Mapping[str, Any], played: GameSpec) -> None:
                 raise ValueError(f"runtime model in seat {i} differs from its spec")
             if any(turn.get("model") != expected.model for turn in actual.get("turns") or []):
                 raise ValueError(f"runtime turn model in seat {i} differs from its spec")
-    expected_rule = grading.resolve_score_rule(played.score_rule,
-                                              (seat.interface for seat in played.seats if seat.kind == "llm"))
-    fields = {"map": {"name": played.map, "seed": played.seed, "size": played.size},
-              "time_cap_s": played.time_cap_s, "ai_seed": played.ai_seed,
-              "score_rule": expected_rule, "ceasefire_minutes": played.ceasefire_minutes}
+    expected_rule = grading.resolve_score_rule(
+        played.score_rule, (seat.interface for seat in played.seats if seat.kind == "llm")
+    )
+    fields = {
+        "map": {"name": played.map, "seed": played.seed, "size": played.size},
+        "time_cap_s": played.time_cap_s,
+        "ai_seed": played.ai_seed,
+        "score_rule": expected_rule,
+        "ceasefire_minutes": played.ceasefire_minutes,
+    }
     if any(data.get(key) != value for key, value in fields.items()):
         raise ValueError("runtime game-start metadata differs from its spec")
     if (data.get("lockstep") or {}).get("latency_ms") != played.latency_ms:
@@ -162,18 +172,29 @@ def _outcome(data: Mapping[str, Any], slot: str) -> str:
 
 
 def _empty_panel() -> dict[str, Any]:
-    return {"complete": False, "reasons": [], "expected": 0, "completed": 0, "missing": [],
-            "manifest_hash": None, "outcomes": {}, "counts": {"wins": 0, "losses": 0, "unresolved": 0},
-            "health": execution_health({"seats": {}}), "games": {}, "attempts": [], "opponents": {},
-            "resolution_rate": 0.0, "lead_conversion": {"leads_at_30_minutes": 0, "conquest_wins": 0,
-                                                       "fraction": None}}
+    return {
+        "complete": False,
+        "reasons": [],
+        "expected": 0,
+        "completed": 0,
+        "missing": [],
+        "manifest_hash": None,
+        "outcomes": {},
+        "counts": {"wins": 0, "losses": 0, "unresolved": 0},
+        "health": execution_health({"seats": {}}),
+        "games": {},
+        "attempts": [],
+        "opponents": {},
+        "resolution_rate": 0.0,
+        "lead_conversion": {"leads_at_30_minutes": 0, "conquest_wins": 0, "fraction": None},
+    }
 
 
 def validate_game(expected: GameSpec, data: Mapping[str, Any]) -> str:
     """Validate a strict panel result before declaring its attempt successful."""
-    played = GameSpec.from_json(data['spec'])
+    played = GameSpec.from_json(data["spec"])
     if played.game_id != expected.game_id or _start(played) != _start(expected):
-        raise ValueError('played start differs from scheduled game')
+        raise ValueError("played start differs from scheduled game")
     _runtime_identity(data, expected)
     slot = next(str(i) for i, seat in enumerate(expected.seats, 1) if seat.trainable)
     return _outcome(data, slot)
@@ -215,8 +236,14 @@ def evaluate_panel(manifest: Path, folder: Path) -> dict[str, Any]:
             report["reasons"].append(f"unexpected_attempt: {game_id}")
             continue
         source_id, base_id, attempt = matched
-        evidence = {"game_id": game_id, "source_id": source_id, "base_id": base_id,
-                    "attempt": attempt, "valid": False, "reason": None}
+        evidence = {
+            "game_id": game_id,
+            "source_id": source_id,
+            "base_id": base_id,
+            "attempt": attempt,
+            "valid": False,
+            "reason": None,
+        }
         report["attempts"].append(evidence)
         try:
             data = json.loads((folder / game_id / "results.json").read_text())
@@ -259,10 +286,16 @@ def evaluate_panel(manifest: Path, folder: Path) -> dict[str, Any]:
             report["reasons"].append(f"duplicate_completion: {source_id}")
             continue
         opponent = player_id(data, "2" if slot == "1" else "1")
-        report["games"][source_id] = {**evidence, "opponent": opponent, "map": played.map,
-                                       "policy_slot": slot, "policy_model": played.seats[int(slot) - 1].model,
-                                       "ended_by": data["ended_by"], "game_time_s": data.get("game_time_s"),
-                                       "health": health}
+        report["games"][source_id] = {
+            **evidence,
+            "opponent": opponent,
+            "map": played.map,
+            "policy_slot": slot,
+            "policy_model": played.seats[int(slot) - 1].model,
+            "ended_by": data["ended_by"],
+            "game_time_s": data.get("game_time_s"),
+            "health": health,
+        }
         report["outcomes"][source_id] = outcome
         _observe_lead(report, data, slot, outcome)
     report["health"] = health_shares(dict(counts))
@@ -275,8 +308,9 @@ def evaluate_panel(manifest: Path, folder: Path) -> dict[str, Any]:
         dummy = {"spec": spec.to_json(), "seats": {str(i): {} for i in range(1, 3)}}
         slot = next(str(i) for i, seat in enumerate(spec.seats, 1) if not seat.trainable)
         opponent = player_id(dummy, slot)
-        bucket = report["opponents"].setdefault(opponent, {"expected": 0, "completed": 0,
-                                                          "wins": 0, "losses": 0, "unresolved": 0})
+        bucket = report["opponents"].setdefault(
+            opponent, {"expected": 0, "completed": 0, "wins": 0, "losses": 0, "unresolved": 0}
+        )
         bucket["expected"] += 1
         if outcome := report["outcomes"].get(spec.game_id):
             bucket["completed"] += 1
@@ -315,8 +349,10 @@ def _observe_lead(report: dict[str, Any], data: Mapping[str, Any], slot: str, ou
     players = rows[-1].get("players") or {}
     opponent = "2" if slot == "1" else "1"
     mine, theirs = players.get(slot) or {}, players.get(opponent) or {}
-    if any(score.get("net_worth") is None or score.get("net_worth_stale", 0) > NET_WORTH_STALE_MAX
-           for score in (mine, theirs)):
+    if any(
+        score.get("net_worth") is None or score.get("net_worth_stale", 0) > NET_WORTH_STALE_MAX
+        for score in (mine, theirs)
+    ):
         return
     if mine["net_worth"] > theirs["net_worth"]:
         leads = report["lead_conversion"]
@@ -339,22 +375,33 @@ def paired_p_value(candidate_only_wins: int, baseline_only_wins: int) -> float:
 
 
 def compare_panels(
-    manifest: Path, baseline_dir: Path, candidate_dir: Path, *, alpha: float, min_win_gain: float,
-    max_loss_regression: float, max_rejected_share: float, max_failed_call_share: float,
+    manifest: Path,
+    baseline_dir: Path,
+    candidate_dir: Path,
+    *,
+    alpha: float,
+    min_win_gain: float,
+    max_loss_regression: float,
+    max_rejected_share: float,
+    max_failed_call_share: float,
 ) -> dict[str, Any]:
     """Require complete identical panels, practical conquest gain, significance, and integrity."""
-    if not 0 < alpha <= 1 or any(not math.isfinite(value) or value < 0 for value in (
-        min_win_gain, max_loss_regression, max_rejected_share, max_failed_call_share
-    )):
+    if not 0 < alpha <= 1 or any(
+        not math.isfinite(value) or value < 0
+        for value in (min_win_gain, max_loss_regression, max_rejected_share, max_failed_call_share)
+    ):
         raise ValueError("promotion thresholds must be finite and non-negative, with 0 < alpha <= 1")
     baseline, candidate = evaluate_panel(manifest, baseline_dir), evaluate_panel(manifest, candidate_dir)
-    reasons = [f"{name}_incomplete" for name, panel in (("baseline", baseline), ("candidate", candidate))
-               if not panel["complete"]]
+    reasons = [
+        f"{name}_incomplete"
+        for name, panel in (("baseline", baseline), ("candidate", candidate))
+        if not panel["complete"]
+    ]
     paired = sorted(set(baseline["outcomes"]) & set(candidate["outcomes"]))
-    candidate_only = sum(candidate["outcomes"][game] == "win" and baseline["outcomes"][game] != "win"
-                         for game in paired)
-    baseline_only = sum(baseline["outcomes"][game] == "win" and candidate["outcomes"][game] != "win"
-                        for game in paired)
+    candidate_only = sum(
+        candidate["outcomes"][game] == "win" and baseline["outcomes"][game] != "win" for game in paired
+    )
+    baseline_only = sum(baseline["outcomes"][game] == "win" and candidate["outcomes"][game] != "win" for game in paired)
     n = baseline["expected"]
     gain = (candidate["counts"]["wins"] - baseline["counts"]["wins"]) / n if n else 0.0
     loss_regression = (candidate["counts"]["losses"] - baseline["counts"]["losses"]) / n if n else 0.0
@@ -370,8 +417,18 @@ def compare_panels(
             reasons.append("rejected_share")
         if panel["health"]["failed_call_share"] > max_failed_call_share:
             reasons.append("failed_call_share")
-    return {"passed": not reasons, "reasons": list(dict.fromkeys(reasons)), "manifest_hash": baseline["manifest_hash"],
-            "expected_games": n, "paired_games": len(paired), "baseline": baseline, "candidate": candidate,
-            "counts": {"baseline": baseline["counts"], "candidate": candidate["counts"]},
-            "win_gain": gain, "loss_regression": loss_regression, "p_value": p_value, "alpha": alpha,
-            "discordant": {"candidate_only_wins": candidate_only, "baseline_only_wins": baseline_only}}
+    return {
+        "passed": not reasons,
+        "reasons": list(dict.fromkeys(reasons)),
+        "manifest_hash": baseline["manifest_hash"],
+        "expected_games": n,
+        "paired_games": len(paired),
+        "baseline": baseline,
+        "candidate": candidate,
+        "counts": {"baseline": baseline["counts"], "candidate": candidate["counts"]},
+        "win_gain": gain,
+        "loss_regression": loss_regression,
+        "p_value": p_value,
+        "alpha": alpha,
+        "discordant": {"candidate_only_wins": candidate_only, "baseline_only_wins": baseline_only},
+    }

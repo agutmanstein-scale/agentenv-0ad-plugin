@@ -305,10 +305,12 @@ class Credit:
         out = self._normalised(items)
         if self.cfg.strict_groups:
             metadata = {
-                "member_ids": [u["game"] for u in units], "member_count": len(units),
+                "member_ids": [u["game"] for u in units],
+                "member_count": len(units),
                 "member_rows": {u["game"]: len(u["decisions"]) for u in units},
                 "member_versions": {u["game"]: u["versions"] for u in units},
-                "versions": sorted({v for u in units for v in u["versions"]}), "row_count": len(out),
+                "versions": sorted({v for u in units for v in u["versions"]}),
+                "row_count": len(out),
             }
             for row, item in zip(out, items, strict=True):
                 row["group_member"] = item[0].rsplit(":", 1)[0]

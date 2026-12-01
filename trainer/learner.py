@@ -495,8 +495,13 @@ class Inbox:
 
     def _reject_group(self, reason: str, size: int) -> None:
         self.counts[f"groups_rejected:{reason}"] += 1
-        key = ("stale" if reason == "stale" else "rejected:future_version" if reason == "future_version"
-               else f"rejected:group_{reason}")
+        key = (
+            "stale"
+            if reason == "stale"
+            else "rejected:future_version"
+            if reason == "future_version"
+            else f"rejected:group_{reason}"
+        )
         self.counts[key] += size
 
     def _strict_pool(self, current_version: int) -> list[Decision]:
@@ -507,8 +512,15 @@ class Inbox:
         keep = []
         for group, rows in groups.items():
             versions = self.group_versions.get(group)
-            reason = ("malformed" if not versions else "future_version" if max(versions) > current_version
-                      else "stale" if min(versions) < current_version - self.cfg.max_staleness else "")
+            reason = (
+                "malformed"
+                if not versions
+                else "future_version"
+                if max(versions) > current_version
+                else "stale"
+                if min(versions) < current_version - self.cfg.max_staleness
+                else ""
+            )
             if reason:
                 self._reject_group(reason, len(rows))
                 self.group_versions.pop(group, None)
@@ -519,8 +531,7 @@ class Inbox:
     def _reserve_group_for_probe(self, group: str, rows: list[Decision]) -> bool:
         if self.cfg.probe_rows <= 0:
             return False
-        if (len(self.probe) >= self.cfg.probe_rows
-                or zlib.crc32(f"probe:{self.cfg.seed}:{group}".encode()) % 4):
+        if len(self.probe) >= self.cfg.probe_rows or zlib.crc32(f"probe:{self.cfg.seed}:{group}".encode()) % 4:
             return False
         self.probe_groups.add(group)
         self.probe_games.update(row.game_id for row in rows)
@@ -2022,7 +2033,8 @@ def parse() -> argparse.Namespace:
         help="RL: batch whole start groups (the rows' `group`), freshest first, and keep each in one minibatch",
     )
     p.add_argument(
-        "--strict-groups", action="store_true",
+        "--strict-groups",
+        action="store_true",
         help="RL: require complete atomic credit groups; reject invalid groups and reserve probes whole",
     )
     p.add_argument("--seed", type=int, default=0)

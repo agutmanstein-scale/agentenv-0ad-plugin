@@ -25,16 +25,19 @@ def _frozen(name: str) -> bool:
     return name == "base" or snapshot_version(name) is not None
 
 
-def _allocate(scores: Mapping[str, float], lower: Mapping[str, float], upper: Mapping[str, float],
-              total: float) -> dict[str, float]:
+def _allocate(
+    scores: Mapping[str, float], lower: Mapping[str, float], upper: Mapping[str, float], total: float
+) -> dict[str, float]:
     """Proportional water filling with explicit floors and ceilings."""
     if not scores:
         return {}
     if sum(lower.values()) > total + 1e-9 or sum(upper.values()) < total - 1e-9:
         raise ValueError("league allocation bounds cannot fit the bag")
     low, high = 0.0, 1.0
+
     def at(scale: float) -> dict[str, float]:
         return {k: min(upper[k], max(lower[k], scale * max(scores[k], 1e-12))) for k in scores}
+
     while sum(at(high).values()) < total - 1e-12:
         high *= 2
     for _ in range(80):
@@ -84,7 +87,7 @@ class OpponentLeague:
             raise ValueError("league snapshots are disabled")
         if version not in self.snapshots:
             self.snapshots.append(version)
-            self.snapshots = self.snapshots[-self.settings.max_snapshots:]
+            self.snapshots = self.snapshots[-self.settings.max_snapshots :]
 
     def pool(self) -> list[str]:
         return [name for name in self.cfg.mix.shares() if snapshot_version(name) is None] + [
@@ -131,13 +134,21 @@ class OpponentLeague:
         version = rs.policy_version(results, slot)
         if version is None:
             return None
-        reward = game_reward(results, slot, self.cfg.credit.get("margin_scale", 2000.0),
-                             self.cfg.credit.get("cap_weight", 1.0))
+        reward = game_reward(
+            results, slot, self.cfg.credit.get("margin_scale", 2000.0), self.cfg.credit.get("cap_weight", 1.0)
+        )
         if not math.isfinite(reward):
             return None
-        return {"game_id": game_id, "opponent": kind, "policy_version": version, "outcome": outcome,
-                "ended_by": results["ended_by"], "reward": reward,
-                "group": spec.get("group") or game_id, "start": _start_identity(spec)}
+        return {
+            "game_id": game_id,
+            "opponent": kind,
+            "policy_version": version,
+            "outcome": outcome,
+            "ended_by": results["ended_by"],
+            "reward": reward,
+            "group": spec.get("group") or game_id,
+            "start": _start_identity(spec),
+        }
 
     def _held_out(self, spec: Mapping[str, Any]) -> bool:
         held = self.cfg.held_out
@@ -154,22 +165,39 @@ class OpponentLeague:
         groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for row in rows:
             groups[row["group"]].append(row)
-        complete = [group for group in groups.values() if self.cfg.games.seed_group > 1 and
-                    len(group) == self.cfg.games.seed_group and len({row["start"] for row in group}) == 1]
-        variance = statistics.fmean(statistics.pvariance(row["reward"] for row in group) for group in complete) \
-            if complete else None
+        complete = [
+            group
+            for group in groups.values()
+            if self.cfg.games.seed_group > 1
+            and len(group) == self.cfg.games.seed_group
+            and len({row["start"] for row in group}) == 1
+        ]
+        variance = (
+            statistics.fmean(statistics.pvariance(row["reward"] for row in group) for group in complete)
+            if complete
+            else None
+        )
         dispersion = math.sqrt(variance) if variance is not None else None
         wins = sum(row["outcome"] == "won" for row in rows)
         losses = sum(row["outcome"] == "lost" for row in rows)
-        p = (wins + 0.5 * (len(rows) - wins - losses) + self.settings.smoothing) / \
-            (len(rows) + 2 * self.settings.smoothing)
+        p = (wins + 0.5 * (len(rows) - wins - losses) + self.settings.smoothing) / (
+            len(rows) + 2 * self.settings.smoothing
+        )
         known = len(rows) >= self.settings.minimum_games and bool(complete)
-        return {"games": len(rows), "conquest_wins": counts[True, "won"],
-                "conquest_losses": counts[True, "lost"], "conquest_draws": counts[True, "drawn"],
-                "cap_wins": counts[False, "won"], "cap_losses": counts[False, "lost"],
-                "cap_draws": counts[False, "drawn"], "win_rate": p, "complete_groups": len(complete),
-                "reward_dispersion": dispersion, "known": known,
-                "signal_free": known and (dispersion <= 1e-12 or losses == len(rows))}
+        return {
+            "games": len(rows),
+            "conquest_wins": counts[True, "won"],
+            "conquest_losses": counts[True, "lost"],
+            "conquest_draws": counts[True, "drawn"],
+            "cap_wins": counts[False, "won"],
+            "cap_losses": counts[False, "lost"],
+            "cap_draws": counts[False, "drawn"],
+            "win_rate": p,
+            "complete_groups": len(complete),
+            "reward_dispersion": dispersion,
+            "known": known,
+            "signal_free": known and (dispersion <= 1e-12 or losses == len(rows)),
+        }
 
     def update(self) -> dict[str, float]:
         """Choose new shares once, immediately before the factory shuffles its next bag."""
@@ -187,10 +215,12 @@ class OpponentLeague:
                 caps[name] = min(caps[name], settings.max_share_change)
             challenge = 4 * metric["win_rate"] * (1 - metric["win_rate"])
             signal = min(1, (metric["reward_dispersion"] or 0) / settings.dispersion_scale)
-            scores[name] = (0.01 + challenge * signal if metric["known"] else
-                            base_weights.get(name, settings.probe_floor))
+            scores[name] = (
+                0.01 + challenge * signal if metric["known"] else base_weights.get(name, settings.probe_floor)
+            )
         capacity = sum(cap for name, cap in caps.items() if not _frozen(name)) + min(
-            settings.snapshot_share_cap, sum(cap for name, cap in caps.items() if _frozen(name)))
+            settings.snapshot_share_cap, sum(cap for name, cap in caps.items() if _frozen(name))
+        )
         self.caps_relaxed = capacity < 1 - 1e-9
         if self.caps_relaxed:
             for name in pool:
@@ -200,26 +230,38 @@ class OpponentLeague:
         lower, upper = floors, caps
         if self.updates:
             lower = {name: max(floors[name], self.weights.get(name, 0) - settings.max_share_change) for name in pool}
-            upper = {name: max(lower[name], min(caps[name], self.weights.get(name, 0) + settings.max_share_change))
-                     for name in pool}
+            upper = {
+                name: max(lower[name], min(caps[name], self.weights.get(name, 0) + settings.max_share_change))
+                for name in pool
+            }
         self.weights = self._allocate_pool(scores, lower, upper)
         self.updates += 1
         log.info("league matchmaking %s", json.dumps(self.summary(), sort_keys=True, allow_nan=False))
         return dict(self.weights)
 
-    def _allocate_pool(self, scores: Mapping[str, float], lower: Mapping[str, float],
-                       upper: Mapping[str, float]) -> dict[str, float]:
+    def _allocate_pool(
+        self, scores: Mapping[str, float], lower: Mapping[str, float], upper: Mapping[str, float]
+    ) -> dict[str, float]:
         frozen = [name for name in scores if _frozen(name)]
         ordinary = [name for name in scores if not _frozen(name)]
         share = sum(scores[name] for name in frozen) / sum(scores.values())
         minimum = max(sum(lower[name] for name in frozen), 1 - sum(upper[name] for name in ordinary))
-        maximum = min(self.settings.snapshot_share_cap, sum(upper[name] for name in frozen),
-                      1 - sum(lower[name] for name in ordinary))
+        maximum = min(
+            self.settings.snapshot_share_cap,
+            sum(upper[name] for name in frozen),
+            1 - sum(lower[name] for name in ordinary),
+        )
         share = max(minimum, min(maximum, share))
         weights = {}
         for names, total in ((frozen, share), (ordinary, 1 - share)):
-            weights.update(_allocate({name: scores[name] for name in names}, {name: lower[name] for name in names},
-                                     {name: upper[name] for name in names}, total))
+            weights.update(
+                _allocate(
+                    {name: scores[name] for name in names},
+                    {name: lower[name] for name in names},
+                    {name: upper[name] for name in names},
+                    total,
+                )
+            )
         return weights
 
     def bag(self, size: int) -> list[str]:
@@ -241,14 +283,24 @@ class OpponentLeague:
 
     def summary(self) -> dict[str, Any]:
         names = dict.fromkeys([*self.pool(), *(row["opponent"] for row in self.observations)])
-        return {"snapshots": list(self.snapshots), "weights": dict(self.weights), "updates": self.updates,
-                "caps_relaxed": self.caps_relaxed,
-                "policy_versions": sorted({row["policy_version"] for row in self.observations}),
-                "opponents": {name: self._metrics(name) for name in names}}
+        return {
+            "snapshots": list(self.snapshots),
+            "weights": dict(self.weights),
+            "updates": self.updates,
+            "caps_relaxed": self.caps_relaxed,
+            "policy_versions": sorted({row["policy_version"] for row in self.observations}),
+            "opponents": {name: self._metrics(name) for name in names},
+        }
 
     def state_dict(self) -> dict[str, Any]:
-        return {"schema": 1, "snapshots": list(self.snapshots), "observations": list(self.observations),
-                "weights": dict(self.weights), "updates": self.updates, "caps_relaxed": self.caps_relaxed}
+        return {
+            "schema": 1,
+            "snapshots": list(self.snapshots),
+            "observations": list(self.observations),
+            "weights": dict(self.weights),
+            "updates": self.updates,
+            "caps_relaxed": self.caps_relaxed,
+        }
 
     def load_state_dict(self, state: Mapping[str, Any]) -> None:
         if state.get("schema") != 1:

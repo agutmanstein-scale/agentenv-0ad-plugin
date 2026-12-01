@@ -197,8 +197,16 @@ class LeagueConfig:
             minimum = 0 if name == "max_snapshots" else 1
             if type(value) is not int or value < minimum:
                 raise ValueError(f"league.{name} must be a whole number at least {minimum}")
-        for name in ("snapshot_share_cap", "exploration_floor", "probe_floor", "signal_free_cap",
-                     "max_share_change", "max_rejected_share", "max_failed_call_share", "max_engine_rejected_share"):
+        for name in (
+            "snapshot_share_cap",
+            "exploration_floor",
+            "probe_floor",
+            "signal_free_cap",
+            "max_share_change",
+            "max_rejected_share",
+            "max_failed_call_share",
+            "max_engine_rejected_share",
+        ):
             value = getattr(self, name)
             if not math.isfinite(value) or not 0 <= value <= 1:
                 raise ValueError(f"league.{name} must be a finite share from 0 to 1")
@@ -539,10 +547,13 @@ class RunConfig:
         if (len(base_pool) + self.league.max_snapshots) * self.league.probe_floor > 1:
             raise ValueError("league.probe_floor cannot fit the opponent pool")
         if (len(base_pool) + self.league.max_snapshots) * math.ceil(
-                self.league.probe_floor * OPPONENT_BAG_SIZE - 1e-9) > OPPONENT_BAG_SIZE:
+            self.league.probe_floor * OPPONENT_BAG_SIZE - 1e-9
+        ) > OPPONENT_BAG_SIZE:
             raise ValueError("league.probe_floor cannot fit the integer opponent bag")
-        if sum(w for name, w in self.mix.shares().items() if name == "base" or snapshot_version(name) is not None) > \
-                self.league.snapshot_share_cap + 1e-12:
+        if (
+            sum(w for name, w in self.mix.shares().items() if name == "base" or snapshot_version(name) is not None)
+            > self.league.snapshot_share_cap + 1e-12
+        ):
             raise ValueError("league.snapshot_share_cap is below the configured frozen-policy mix share")
 
     def _resolve_adapter_dir(self) -> None:

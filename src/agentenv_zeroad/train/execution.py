@@ -28,8 +28,9 @@ def execution_health(results: Mapping[str, Any], slots: Sequence[str] | None = N
     selected = list(seats) if slots is None else list(slots)
     if len(set(selected)) != len(selected) or any(slot not in seats for slot in selected):
         raise ValueError("execution-health slots must be unique existing seat IDs")
-    counts = dict.fromkeys(("orders", "rejected_orders", "calls", "failed_calls",
-                            "engine_commands", "engine_rejections"), 0)
+    counts = dict.fromkeys(
+        ("orders", "rejected_orders", "calls", "failed_calls", "engine_commands", "engine_rejections"), 0
+    )
     for slot in selected:
         seat = seats[slot]
         turns = seat.get("turns") or []
@@ -46,8 +47,7 @@ def execution_health(results: Mapping[str, Any], slots: Sequence[str] | None = N
         elif seat.get("brain_calls"):
             logged = seat["brain_calls"]
             calls = len(logged)
-            failed = sum(call.get("error") is not None or call.get("seconds", 0) > BRAIN_TIMEOUT_S
-                         for call in logged)
+            failed = sum(call.get("error") is not None or call.get("seconds", 0) > BRAIN_TIMEOUT_S for call in logged)
         else:
             moves = seat.get("moves") or {}
             failed = _count(moves.get("missed", 0))
@@ -69,8 +69,8 @@ def health_shares(counts: Mapping[str, int]) -> dict[str, Any]:
         "rejected_share": counts["rejected_orders"] / counts["orders"] if counts["orders"] else 0.0,
         "failed_call_share": counts["failed_calls"] / counts["calls"] if counts["calls"] else 0.0,
         # Missing command logs cannot hide recorded engine rejections.
-        "engine_rejected_share": counts["engine_rejections"] / max(counts["engine_commands"],
-                                                                    counts["engine_rejections"], 1),
+        "engine_rejected_share": counts["engine_rejections"]
+        / max(counts["engine_commands"], counts["engine_rejections"], 1),
     }
 
 
@@ -96,6 +96,7 @@ def rejection_limit_exceeded(rejected: int, total: int, limit: float, version: i
     divergence = rate * math.log(rate / limit)
     if rate < 1:
         divergence += (1 - rate) * (math.log1p(-rate) - math.log1p(-limit))
-    boundary = (math.log(2 / 0.001) + math.log(version + 1) + math.log(version + 2)
-                + math.log(total) + math.log(total + 1))
+    boundary = (
+        math.log(2 / 0.001) + math.log(version + 1) + math.log(version + 2) + math.log(total) + math.log(total + 1)
+    )
     return total * divergence > boundary

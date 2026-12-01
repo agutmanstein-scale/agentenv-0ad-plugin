@@ -15,10 +15,16 @@ def load_inbox():
     tree = ast.parse(path.read_text(), filename=str(path))
     names = {"LearnerConfig", "ToolCall", "Decision", "RowRejected", "parse_row", "Inbox", "parse", "Learner"}
     excluded = {"torch", "peft", "safetensors", "transformers"}
-    body = [node for node in tree.body if
-            isinstance(node, (ast.ClassDef, ast.FunctionDef)) and node.name in names or
-            isinstance(node, ast.Import) and all(alias.name.split(".")[0] not in excluded for alias in node.names) or
-            isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] not in excluded]
+    body = [
+        node
+        for node in tree.body
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef))
+        and node.name in names
+        or isinstance(node, ast.Import)
+        and all(alias.name.split(".")[0] not in excluded for alias in node.names)
+        or isinstance(node, ast.ImportFrom)
+        and (node.module or "").split(".")[0] not in excluded
+    ]
     module = types.ModuleType("strict_group_inbox_tests")
     module.TOOL_CALL_OPEN, module.TOOL_CALL_CLOSE = 151657, 151658
     sys.modules[module.__name__] = module
@@ -30,20 +36,34 @@ L = load_inbox()
 
 
 def row(member, group="s", version=3):
-    return {"game_id": f"{member}:1", "group_member": member, "group": group, "version": version,
-            "prompt_token_ids": [1, 2], "token_ids": [3, 4], "logprobs": [-0.5, -0.5], "advantage": 1.0}
+    return {
+        "game_id": f"{member}:1",
+        "group_member": member,
+        "group": group,
+        "version": version,
+        "prompt_token_ids": [1, 2],
+        "token_ids": [3, 4],
+        "logprobs": [-0.5, -0.5],
+        "advantage": 1.0,
+    }
 
 
 def artifact(group="s", versions=(3, 3)):
-    return {"schema": "credit_group/v1", "group": group, "member_ids": ["a", "b"], "member_count": 2,
-            "member_rows": {"a": 1, "b": 1}, "member_versions": {"a": [versions[0]], "b": [versions[1]]},
-            "versions": sorted(set(versions)), "row_count": 2,
-            "rows": [row("a", group, versions[0]), row("b", group, versions[1])]}
+    return {
+        "schema": "credit_group/v1",
+        "group": group,
+        "member_ids": ["a", "b"],
+        "member_count": 2,
+        "member_rows": {"a": 1, "b": 1},
+        "member_versions": {"a": [versions[0]], "b": [versions[1]]},
+        "versions": sorted(set(versions)),
+        "row_count": 2,
+        "rows": [row("a", group, versions[0]), row("b", group, versions[1])],
+    }
 
 
 def inbox(tmp_path, **values):
-    return L.Inbox(L.LearnerConfig(base="unused", root=tmp_path, strict_groups=True,
-                                   decisions_per_update=1, **values))
+    return L.Inbox(L.LearnerConfig(base="unused", root=tmp_path, strict_groups=True, decisions_per_update=1, **values))
 
 
 def publish(pool, obj, filename="group.jsonl"):
@@ -52,6 +72,7 @@ def publish(pool, obj, filename="group.jsonl"):
 
 def test_poll_between_complete_publications_never_exposes_some_members_of_one_group(tmp_path):
     from tests.test_credit_groups import complete_rows, writer
+
     pool = inbox(tmp_path)
     assert pool.poll() == 0 and pool.pool == []
     assert writer()(pool.cfg.inbox, complete_rows(), strict=True) == 2
@@ -169,8 +190,11 @@ def test_strict_group_rejects_invalid_values_even_when_other_members_are_valid(t
     if field == "member_versions":
         value[field]["b"] = [True]
     else:
-        value["rows"][1][field] = {"token_ids": [False, 4], "logprobs": [float("nan"), -0.5],
-                                   "advantage": float("inf")}[field]
+        value["rows"][1][field] = {
+            "token_ids": [False, 4],
+            "logprobs": [float("nan"), -0.5],
+            "advantage": float("inf"),
+        }[field]
     publish(pool, value)
     assert pool.poll() == 0 and not pool.pool
     assert pool.counts["groups_rejected:malformed"] == 1

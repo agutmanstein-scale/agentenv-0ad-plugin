@@ -30,10 +30,12 @@ def sampler_stats(successes, failures):
 
 
 def spec(game_id="g0", seed=1, opponent=None):
-    policy = SeatSpec("llm", "athen", model="local/qwen-base", base_url="http://localhost:8000/v1",
-                      api_key_env="KEY", trainable=True)
-    return GameSpec(game_id, (policy, opponent or SeatSpec("petra", "spart", difficulty=3)), seed=seed,
-                    time_cap_minutes=45)
+    policy = SeatSpec(
+        "llm", "athen", model="local/qwen-base", base_url="http://localhost:8000/v1", api_key_env="KEY", trainable=True
+    )
+    return GameSpec(
+        game_id, (policy, opponent or SeatSpec("petra", "spart", difficulty=3)), seed=seed, time_cap_minutes=45
+    )
 
 
 def result(game, outcome="won", ended_by="conquest"):
@@ -42,23 +44,42 @@ def result(game, outcome="won", ended_by="conquest"):
         plan = source.plan(i)
         won = (i == 1) == (outcome == "won")
         seats[str(i)] = {
-            "player": i, "kind": plan.kind, "civ": plan.civ, "name": plan.name, "interface": plan.interface,
-            "model": source.model, "state": "active" if won or ended_by != "conquest" else "defeated",
-            "outcome": "won" if won else "lost", "forfeited": False,
+            "player": i,
+            "kind": plan.kind,
+            "civ": plan.civ,
+            "name": plan.name,
+            "interface": plan.interface,
+            "model": source.model,
+            "state": "active" if won or ended_by != "conquest" else "defeated",
+            "outcome": "won" if won else "lost",
+            "forfeited": False,
             "score": {"net_worth": 1000 if won else 100, "net_worth_stale": 0, "total": 20 if won else 10},
-            "moves": {"made": int(source.kind == "llm"), "missed": 0}, "brain_calls": [], "rejections": 0,
-            "actions": [], "turns": [{"model": source.model, "orders": [{"tool": "hold", "status": "accepted"}]}]
-            if source.kind == "llm" else [],
+            "moves": {"made": int(source.kind == "llm"), "missed": 0},
+            "brain_calls": [],
+            "rejections": 0,
+            "actions": [],
+            "turns": [{"model": source.model, "orders": [{"tool": "hold", "status": "accepted"}]}]
+            if source.kind == "llm"
+            else [],
         }
         if source.kind == "petra":
             seats[str(i)].update(ai_difficulty=source.difficulty, ai_behavior=source.behaviour)
     return {
-        "spec": game.to_json(), "status": "finished", "ended_by": ended_by, "game_time_s": 2700,
-        "map": {"name": game.map, "seed": game.seed, "size": game.size}, "ai_seed": game.ai_seed,
-        "time_cap_s": game.time_cap_s, "score_rule": "net_worth", "ceasefire_minutes": game.ceasefire_minutes,
-        "lockstep": {"latency_ms": game.latency_ms}, "tick_errors": 0, "seats": seats, "timeline": [],
-        "sampler": {str(i): sampler_stats(1, 0) for i, seat in enumerate(game.seats, 1)
-                    if seat.kind == "llm"}, "commands": {},
+        "spec": game.to_json(),
+        "status": "finished",
+        "ended_by": ended_by,
+        "game_time_s": 2700,
+        "map": {"name": game.map, "seed": game.seed, "size": game.size},
+        "ai_seed": game.ai_seed,
+        "time_cap_s": game.time_cap_s,
+        "score_rule": "net_worth",
+        "ceasefire_minutes": game.ceasefire_minutes,
+        "lockstep": {"latency_ms": game.latency_ms},
+        "tick_errors": 0,
+        "seats": seats,
+        "timeline": [],
+        "sampler": {str(i): sampler_stats(1, 0) for i, seat in enumerate(game.seats, 1) if seat.kind == "llm"},
+        "commands": {},
     }
 
 
@@ -67,8 +88,12 @@ def put(folder, data, *, ledger=None):
     target = folder / game_id
     target.mkdir(parents=True, exist_ok=True)
     (target / "results.json").write_text(json.dumps(data))
-    line = {"game_id": game_id, "status": data["status"], "ended_by": data["ended_by"],
-            "outcomes": {slot: seat["outcome"] for slot, seat in data["seats"].items()}}
+    line = {
+        "game_id": game_id,
+        "status": data["status"],
+        "ended_by": data["ended_by"],
+        "outcomes": {slot: seat["outcome"] for slot, seat in data["seats"].items()},
+    }
     line.update(ledger or {})
     with (folder / "games.jsonl").open("a") as stream:
         stream.write(json.dumps(line) + "\n")
@@ -81,8 +106,13 @@ def panel(tmp_path, games):
 
 
 def compare(manifest, base, candidate, **kw):
-    limits = {"alpha": 0.05, "min_win_gain": 0.05, "max_loss_regression": 0.05,
-              "max_rejected_share": 0.1, "max_failed_call_share": 0.1}
+    limits = {
+        "alpha": 0.05,
+        "min_win_gain": 0.05,
+        "max_loss_regression": 0.05,
+        "max_rejected_share": 0.1,
+        "max_failed_call_share": 0.1,
+    }
     return promotion().compare_panels(manifest, base, candidate, **(limits | kw))
 
 
@@ -117,8 +147,17 @@ def test_duplicate_completion_invalidates_a_panel(tmp_path):
     assert promotion().evaluate_panel(manifest, folder)["complete"] is False
 
 
-@pytest.mark.parametrize("field,value", [("seed", 2), ("ai_seed", 19), ("biome", "generic/alpine"),
-                                        ("latency_ms", 9000), ("time_cap_minutes", 30), ("placement", "groupedLines")])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("seed", 2),
+        ("ai_seed", 19),
+        ("biome", "generic/alpine"),
+        ("latency_ms", 9000),
+        ("time_cap_minutes", 30),
+        ("placement", "groupedLines"),
+    ],
+)
 def test_same_id_with_a_changed_game_start_is_not_matched(tmp_path, field, value):
     manifest, folder = panel(tmp_path, [spec()])
     put(folder, result(replace(spec(), **{field: value})))
@@ -127,19 +166,22 @@ def test_same_id_with_a_changed_game_start_is_not_matched(tmp_path, field, value
 
 
 def test_policy_alias_and_local_endpoint_can_change_without_changing_opponent_version(tmp_path):
-    opponent = SeatSpec("llm", "spart", model="local/policy-v4", base_url="http://localhost:8000/v1",
-                        api_key_env="KEY")
+    opponent = SeatSpec("llm", "spart", model="local/policy-v4", base_url="http://localhost:8000/v1", api_key_env="KEY")
     game = spec(opponent=opponent)
     manifest, folder = panel(tmp_path, [game])
-    played = replace(game, seats=(replace(game.seats[0], model="local/policy-v8", base_url="http://other/v1"),
-                                  replace(opponent, base_url="http://other/v1")))
+    played = replace(
+        game,
+        seats=(
+            replace(game.seats[0], model="local/policy-v8", base_url="http://other/v1"),
+            replace(opponent, base_url="http://other/v1"),
+        ),
+    )
     put(folder, result(played))
     assert promotion().evaluate_panel(manifest, folder)["complete"] is True
 
 
 def test_repinning_a_frozen_opponent_invalidates_the_panel(tmp_path):
-    opponent = SeatSpec("llm", "spart", model="local/policy-v4", base_url="http://localhost:8000/v1",
-                        api_key_env="KEY")
+    opponent = SeatSpec("llm", "spart", model="local/policy-v4", base_url="http://localhost:8000/v1", api_key_env="KEY")
     game = spec(opponent=opponent)
     manifest, folder = panel(tmp_path, [game])
     put(folder, result(replace(game, seats=(game.seats[0], replace(opponent, model="local/policy-v5")))))
@@ -147,8 +189,7 @@ def test_repinning_a_frozen_opponent_invalidates_the_panel(tmp_path):
 
 
 def test_runtime_opponent_model_must_match_the_recorded_spec(tmp_path):
-    opponent = SeatSpec("llm", "spart", model="local/policy-v4", base_url="http://localhost:8000/v1",
-                        api_key_env="KEY")
+    opponent = SeatSpec("llm", "spart", model="local/policy-v4", base_url="http://localhost:8000/v1", api_key_env="KEY")
     manifest, folder = panel(tmp_path, [spec(opponent=opponent)])
     data = result(spec(opponent=opponent))
     data["seats"]["2"]["turns"][0]["model"] = "local/policy-v5"
@@ -246,7 +287,8 @@ def test_mutated_manifest_cannot_be_evaluated(tmp_path):
 def test_orders_and_calls_use_logged_counts_with_slot_filtering():
     data = result(spec())
     data["seats"]["1"]["turns"][0]["orders"] = [
-        {"tool": "hold", "status": "accepted"}, {"tool": "build", "status": "rejected"},
+        {"tool": "hold", "status": "accepted"},
+        {"tool": "build", "status": "rejected"},
         {"tool": "build", "status": "rejected"},
     ]
     data["sampler"]["1"] = sampler_stats(4, 1)
@@ -390,10 +432,15 @@ def test_30_minute_lead_conversion_distinguishes_conquest_from_unresolved(tmp_pa
     manifest, folder = panel(tmp_path, games)
     for game, ending in zip(games, ["conquest", "time_cap"], strict=True):
         data = result(game, ended_by=ending)
-        data["timeline"] = [{"t_ms": 1_800_000, "players": {
-            "1": {"net_worth": 1000, "net_worth_stale": 0},
-            "2": {"net_worth": 100, "net_worth_stale": 0},
-        }}]
+        data["timeline"] = [
+            {
+                "t_ms": 1_800_000,
+                "players": {
+                    "1": {"net_worth": 1000, "net_worth_stale": 0},
+                    "2": {"net_worth": 100, "net_worth_stale": 0},
+                },
+            }
+        ]
         put(folder, data)
     report = promotion().evaluate_panel(manifest, folder)
     assert report["lead_conversion"] == {"leads_at_30_minutes": 2, "conquest_wins": 1, "fraction": 0.5}
@@ -434,7 +481,8 @@ def test_malformed_numeric_or_call_evidence_is_not_accepted(tmp_path, bad):
 def test_execution_health_does_not_count_non_order_brief_reads_as_orders():
     data = result(spec())
     data["seats"]["1"]["turns"][0]["orders"] = [
-        {"tool": "get_brief", "status": "ok"}, {"tool": "hold", "status": "accepted"},
+        {"tool": "get_brief", "status": "ok"},
+        {"tool": "hold", "status": "accepted"},
         {"tool": "build", "status": "rejected"},
     ]
     report = health(data, ["1"])
@@ -467,9 +515,14 @@ def test_ledger_failure_marker_presence_is_unusable_even_when_its_value_is_empty
     assert promotion().evaluate_panel(manifest, folder)["complete"] is False
 
 
-@pytest.mark.parametrize("successes,failures,total,share", [
-    (4, 1, 5, 0.2), (0, 3, 3, 1.0), (1, 2, 3, 2 / 3),
-])
+@pytest.mark.parametrize(
+    "successes,failures,total,share",
+    [
+        (4, 1, 5, 0.2),
+        (0, 3, 3, 1.0),
+        (1, 2, 3, 2 / 3),
+    ],
+)
 def test_sampler_successes_and_failures_are_disjoint_attempt_counts(successes, failures, total, share):
     data = result(spec())
     data["sampler"]["1"] = sampler_stats(successes, failures)

@@ -10,15 +10,17 @@ from tests.train_fakes import results, turn
 
 
 def game(member, group="start", *, empty=False, version=3):
-    value = results(member, turns={"1": [] if empty else [turn(0, model=f"local/policy-v{version}")]},
-                    model_1=f"local/policy-v{version}")
+    value = results(
+        member,
+        turns={"1": [] if empty else [turn(0, model=f"local/policy-v{version}")]},
+        model_1=f"local/policy-v{version}",
+    )
     value["spec"]["group"] = group
     return value
 
 
 def strict_credit(**overrides):
-    return Credit(CreditConfig(baseline="start_loo", group_size=2, strict_groups=True,
-                               decisions=(1, 1), **overrides))
+    return Credit(CreditConfig(baseline="start_loo", group_size=2, strict_groups=True, decisions=(1, 1), **overrides))
 
 
 def complete_rows():
@@ -29,6 +31,7 @@ def complete_rows():
 
 def writer():
     from agentenv_zeroad.train.groups import write_credit_groups
+
     return write_credit_groups
 
 
@@ -69,6 +72,7 @@ def test_strict_all_empty_group_is_counted_without_publishing_an_unusable_artifa
 
 def test_writer_exposes_no_partial_jsonl_while_a_group_is_being_published(tmp_path, monkeypatch):
     import os
+
     write = writer()
     rows = complete_rows()
     real_replace = os.replace
